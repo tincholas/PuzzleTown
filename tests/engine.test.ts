@@ -259,20 +259,26 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
 
     // Step 1: Premise & Candidates
     const step1 = treeHint!.steps![0];
-    expect(step1.message).toContain('Every Tree must have a Woodcutter next to it');
+    expect(step1.message).toContain('needs an adjacent Woodcutter');
     expect(step1.focusCells).toEqual([{ r: 4, c: 2 }]);
     expect(step1.candidateCells).toHaveLength(2);
 
-    // Step 2: Explains discarded neighbor (2, 5)
+    // Step 2: Explains discarded neighbor (2, 5) with rejected ghost preview
     const step2 = treeHint!.steps![1];
-    expect(step2.message).toContain('(2, 5) cannot be a Woodcutter');
-    expect(step2.message).toContain('no adjacent spot for a House');
+    expect(step2.message).toContain("(2, 5) can't be a Woodcutter");
+    expect(step2.message).toContain('no room for a House nearby');
     expect(step2.discardedCells).toEqual([{ r: 4, c: 1 }]);
+    expect(step2.hypotheticalPlacements).toEqual([
+      { r: 4, c: 1, tileType: 'woodcutter', style: 'rejected' }
+    ]);
 
-    // Step 3: Conclusion targeting (3, 4)
+    // Step 3: Conclusion targeting (3, 4) with green target ghost
     const step3 = treeHint!.steps![2];
     expect(step3.message).toContain('(3, 4)');
     expect(step3.targetCell).toEqual({ r: 3, c: 2 });
+    expect(step3.hypotheticalPlacements).toEqual([
+      { r: 3, c: 2, tileType: 'woodcutter', style: 'target' }
+    ]);
   });
 
   it('generates multi-step Tree Needs Woodcutter hint for Level 75 explaining (3,2) and (2,1) exclusions', () => {
@@ -303,16 +309,35 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
     expect(hint!.steps![0].focusCells).toEqual([{ r: 0, c: 2 }]);
     expect(hint!.steps![0].candidateCells).toHaveLength(3);
 
-    // Step 2 & 3: Discarded neighbors (3,2) and (2,1) with explicit line-limit reasons
+    // Step 2 & 3: Discarded neighbors (3,2) and (2,1) with visual conflict line & ghost Woodcutter
     expect(hint!.steps![1].message).toBe(
-      '(3, 2) cannot be a Woodcutter (adjacent House would also be in Row 2, exceeding Row 2\'s limit of 1 building).'
+      "(3, 2) can't be a Woodcutter — its House would also be in Row 2 (limit 1)."
     );
+    expect(hint!.steps![1].highlightLine).toEqual({
+      axis: 'row',
+      index: 1,
+      tone: 'conflict'
+    });
+    expect(hint!.steps![1].hypotheticalPlacements).toContainEqual({
+      r: 1,
+      c: 2,
+      tileType: 'woodcutter',
+      style: 'rejected'
+    });
     expect(hint!.steps![2].message).toBe(
-      '(2, 1) cannot be a Woodcutter (adjacent House would also be in Column 2, exceeding Column 2\'s limit of 1 building).'
+      "(2, 1) can't be a Woodcutter — its House would also be in Column 2 (limit 1)."
     );
+    expect(hint!.steps![2].highlightLine).toEqual({
+      axis: 'col',
+      index: 1,
+      tone: 'conflict'
+    });
 
-    // Step 4: Final placement at (4,1)
+    // Step 4: Final placement at (4,1) with target ghost
     expect(hint!.steps![3].targetCell).toEqual({ r: 0, c: 3 });
+    expect(hint!.steps![3].hypotheticalPlacements).toEqual([
+      { r: 0, c: 3, tileType: 'woodcutter', style: 'target' }
+    ]);
   });
 
   it('inspects Level 75 Town Hall hint in screenshot', () => {
@@ -390,42 +415,45 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
     marks[4][0] = true; marks[4][1] = true; marks[4][2] = true;
     marks[5][0] = true;
 
-    // Hint 1: Column 2 is complete with 0 remaining, so prioritize Column Clue Complete
+    // Hint 1: Column 2 is complete with 0 remaining -> collapsed to 1 crisp slide!
     const hint1 = getNextHint(grid, marks, level75);
     expect(hint1).not.toBeNull();
     expect(hint1?.ruleName).toBe('Column Clue Complete');
     expect(hint1?.lineAction).toEqual({ axis: 'col', index: 1 });
-    expect(hint1?.steps).toHaveLength(2);
-    expect(hint1?.steps![0].message).toContain('Column 2 already has all 1 of its required building(s) placed');
-    expect(hint1?.steps![1].message).toContain('Tap the Column 2 badge (or click Apply) to mark the remaining 1 spot(s) as clear ground.');
+    expect(hint1?.steps).toHaveLength(1);
+    expect(hint1?.steps![0].message).toContain('Column 2 already has its 1 building');
+    expect(hint1?.steps![0].message).toContain('tap the Column 2 clue (or Apply)');
 
     // Once Column 2 is marked (e.g. by applying the hint):
     marks[5][1] = true;
 
-    // Hint 2: Row 6 needs 2 buildings and only (3, 6) and (4, 6) can hold buildings -> mark as Building foundation
+    // Hint 2: Row 6 needs 2 buildings and only (3, 6) and (4, 6) can hold buildings -> 1 slide mark_building
     const hint2 = getNextHint(grid, marks, level75);
     expect(hint2).not.toBeNull();
     expect(hint2?.ruleName).toBe('Row Needs Building');
     expect(hint2?.action).toBe('mark_building');
+    expect(hint2?.steps).toHaveLength(1);
 
     // Once player marks the building foundations:
     const buildingMarks = Array.from({ length: 6 }, () => Array(6).fill(false));
     buildingMarks[5][2] = true;
     buildingMarks[5][3] = true;
 
-    // Hint 3: Only House Fits at (4, 6)
+    // Hint 3: Only House Fits at (4, 6) — skips exhausted Town Hall (0 in tray) and redundant building-mark premise!
     const hint3 = getNextHint(grid, marks, level75, buildingMarks);
     expect(hint3).not.toBeNull();
     expect(hint3?.ruleName).toBe('Only House Fits');
     expect(hint3?.steps).toBeDefined();
-    expect(hint3?.steps).toHaveLength(5);
+    // Town Hall has 0 left in tray, so it is never mentioned:
+    expect(hint3!.steps!.some((s) => s.message.includes('Town Hall'))).toBe(false);
 
-    // Step 1: Target cell is candidate
-    expect(hint3!.steps![0].candidateCells).toHaveLength(1);
-
-    // Final placement
-    expect(hint3!.steps![4].message).toBe('Therefore, (4, 6) must be a House!');
-    expect(hint3!.steps![4].targetCell).toEqual({ r: 5, c: 3 });
+    // Final placement has targetCell and green House preview
+    const finalStep = hint3!.steps![hint3!.steps!.length - 1];
+    expect(finalStep.message).toContain('(4, 6)');
+    expect(finalStep.targetCell).toEqual({ r: 5, c: 3 });
+    expect(finalStep.hypotheticalPlacements).toEqual([
+      { r: 5, c: 3, tileType: 'house', style: 'target' }
+    ]);
   });
 
   it('inspects Level 76 Road Entry Point screenshot', () => {
@@ -485,50 +513,62 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
     marks[2][0] = true; marks[2][2] = true; marks[2][4] = true; marks[2][5] = true;
     marks[5][0] = true;
 
-    // Hint 1: Cannot Hold Building at (2, 1) with explicit multi-step chain
+    // Hint 1: Cannot Hold Building at (2, 1) — grouped exclusions + visual What-If Town Hall walkthrough
     const hint1 = getNextHint(grid, marks, level76Screenshot);
     expect(hint1).toBeDefined();
     expect(hint1?.ruleName).toBe('Cannot Hold Building');
     expect(hint1?.action).toBe('mark_empty');
     expect(hint1?.r).toBe(0);
     expect(hint1?.c).toBe(1);
-    expect(hint1?.steps).toHaveLength(3);
+    expect(hint1!.steps!.length).toBeGreaterThanOrEqual(4);
 
-    // Step 1: Woodcutter, Farm, House exclusions
+    // Step 1: Woodcutter rejected with ghost sprite
     expect(hint1!.steps![0].message).toContain('no adjacent Tree');
-    expect(hint1!.steps![0].message).toContain("exceeding Row 1's limit of 1 building");
-
-    // Step 2: Town Hall exclusion with explicit causal chain and cell highlights
-    expect(hint1!.steps![1].message).toBe(
-      "Town Hall at (2, 1) would fill Column 2, forcing Woodcutter at (2, 4)'s House into (3, 4). Along with Woodcutter at (2, 4) and (6, 4) (needed for Column 6), Row 4 would have 3 buildings, exceeding its limit of 2 building(s)."
-    );
-    expect(hint1!.steps![1].candidateCells).toEqual([
-      { r: 0, c: 1 },
-      { r: 3, c: 1 },
-      { r: 3, c: 2 },
-      { r: 3, c: 5 }
+    expect(hint1!.steps![0].hypotheticalPlacements).toEqual([
+      { r: 0, c: 1, tileType: 'woodcutter', style: 'rejected' }
     ]);
+    // Step 2: House and Farm grouped together for the same Row 1 limit reason with red conflict line
+    expect(hint1!.steps![1].message).toContain('House or Farm');
+    expect(hint1!.steps![1].message).toContain('Row 1 (limit 1)');
+    expect(hint1!.steps![1].highlightLine).toEqual({
+      axis: 'row',
+      index: 0,
+      tone: 'conflict'
+    });
+    // Town Hall What-If contradiction slide highlights Row 4 conflict
+    const thContradictionStep = hint1!.steps!.find((s) =>
+      s.title?.includes('Contradiction')
+    );
+    expect(thContradictionStep).toBeDefined();
+    expect(thContradictionStep!.highlightLine).toEqual({
+      axis: 'row',
+      index: 3,
+      tone: 'conflict'
+    });
 
-    // Step 3: Conclusion & mark clear
-    expect(hint1!.steps![2].message).toContain('mark it as clear ground');
-    expect(hint1!.steps![2].targetCell).toEqual({ r: 0, c: 1 });
+    // Final step: Conclusion & mark clear
+    const hint1Last = hint1!.steps![hint1!.steps!.length - 1];
+    expect(hint1Last.message).toContain('mark it as clear ground');
+    expect(hint1Last.targetCell).toEqual({ r: 0, c: 1 });
+    expect(hint1Last.hypotheticalPlacements).toEqual([]);
 
     // Apply Hint 1 (mark (2, 1) as clear):
     marks[0][1] = true;
 
-    // Hint 2: Column 2 needs 1 more building, and (2, 5) is visibly its only open spot -> mark as Building foundation!
+    // Hint 2: Column 2 needs 1 more building, and (2, 5) is visibly its only open spot -> 1-slide mark_building!
     const hint2 = getNextHint(grid, marks, level76Screenshot);
     expect(hint2).toBeDefined();
     expect(hint2?.ruleName).toBe('Column Needs Building');
     expect(hint2?.action).toBe('mark_building');
     expect(hint2?.r).toBe(4);
     expect(hint2?.c).toBe(1);
+    expect(hint2?.steps).toHaveLength(1);
 
     // Apply Hint 2 (mark (2, 5) as Building foundation):
     const bMarks = Array.from({ length: 6 }, () => Array(6).fill(false));
     bMarks[4][1] = true;
 
-    // Hint 3: Road Entry Point at (3, 4) — with (2, 5) marked as a building, (3, 4) is the only available road exit!
+    // Hint 3: Road Entry Point at (3, 4) — skips visually marked Building at (2, 5), collapsing to 1 crisp slide!
     const hint3 = getNextHint(grid, marks, level76Screenshot, bMarks);
     expect(hint3).toBeDefined();
     expect(hint3?.ruleName).toBe('Road Entry Point');
@@ -536,34 +576,12 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
     expect(hint3?.tileType).toBe('road');
     expect(hint3?.r).toBe(3);
     expect(hint3?.c).toBe(2);
-    expect(hint3?.steps).toHaveLength(3);
-
-    // Step 1: Premise focusing the Woodcutter and candidate exits
-    expect(hint3!.steps![0].title).toBe('Road Entry Point');
-    expect(hint3!.steps![0].message).toContain(
-      'The Woodcutter at (2, 4) needs a Road connection to reach the Town Hall.'
-    );
+    expect(hint3?.steps).toHaveLength(1);
     expect(hint3!.steps![0].focusCells).toEqual([{ r: 3, c: 1 }]);
-    expect(hint3!.steps![0].candidateCells).toEqual([
-      { r: 3, c: 2 },
-      { r: 4, c: 1 }
+    expect(hint3!.steps![0].targetCell).toEqual({ r: 3, c: 2 });
+    expect(hint3!.steps![0].hypotheticalPlacements).toEqual([
+      { r: 3, c: 2, tileType: 'road', style: 'target' }
     ]);
-
-    // Step 2: Discarding non-road exits without confusing lookahead references
-    expect(hint3!.steps![1].title).toBe('Road Entry Point');
-    expect(hint3!.steps![1].message).toBe(
-      '(2, 5) cannot be a Road (marked as Building).'
-    );
-    expect(hint3!.steps![1].focusCells).toEqual([{ r: 3, c: 1 }]);
-    expect(hint3!.steps![1].discardedCells).toEqual([{ r: 4, c: 1 }]);
-
-    // Step 3: Concluding the exit and pointing to target
-    expect(hint3!.steps![2].title).toBe('Road Entry Point');
-    expect(hint3!.steps![2].message).toBe(
-      'That leaves (3, 4) as the only available Road exit for the Woodcutter at (2, 4)!'
-    );
-    expect(hint3!.steps![2].focusCells).toEqual([{ r: 3, c: 1 }]);
-    expect(hint3!.steps![2].targetCell).toEqual({ r: 3, c: 2 });
 
     // Apply Hint 3 (place Road at (3, 4)):
     grid[3][2] = 'road';
@@ -617,15 +635,21 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
     expect(step00).toBeDefined();
     expect(step00?.action).toBe('mark_empty');
     expect(step00?.ruleName).toBe('No Buildings Fit');
-    expect(step00?.steps?.[0].title).toBe('No Buildings Fit');
-    expect(step00?.steps?.[0].message).toContain('Woodcutter: no adjacent Tree');
-    expect(step00?.steps?.[0].message).toContain('Town Hall: perimeter blocked by Rock at (2, 1)');
-    expect(step00?.steps?.[0].message).toContain('House: no adjacent spot for a Woodcutter or Farm');
-    expect(step00?.steps?.[0].message).toContain('Farm: no adjacent spot for a House');
-    expect(step00?.steps?.[1].title).toBe('Mark as Clear Ground');
-    expect(step00?.steps?.[1].message).toContain(
-      'Since no buildings can fit at (1, 1), this space must be marked as clear ground (Grass).'
-    );
+    const stepMsgs = step00!.steps!.map((s) => s.message);
+    // Split into concise grouped visual slides (no multi-line bullet wall):
+    expect(stepMsgs.every((m) => !m.includes('\n'))).toBe(true);
+    expect(stepMsgs.some((m) => m.includes('Woodcutter') && m.includes('no adjacent Tree'))).toBe(true);
+    // House and Farm grouped together as missing partner:
+    expect(stepMsgs.some((m) => m.includes('House or Farm'))).toBe(true);
+    // Town Hall step includes 3x3 perimeterCenter and conflictCells on the Rock at (2, 1):
+    const thStep = step00!.steps!.find((s) => s.message.includes('Town Hall'));
+    expect(thStep).toBeDefined();
+    expect(thStep!.perimeterCenter).toEqual({ r: 0, c: 0 });
+    expect(thStep!.conflictCells).toEqual([{ r: 0, c: 1 }]);
+    // Final slide marks clear ground:
+    const finalSlide = step00!.steps![step00!.steps!.length - 1];
+    expect(finalSlide.title).toBe('Mark Clear Ground');
+    expect(finalSlide.targetCell).toEqual({ r: 0, c: 0 });
   });
 
   it('verifies Level 80 Town Hall hint does not cross-talk with Column 1 or inline (1, 5)', () => {
@@ -747,30 +771,151 @@ describe('Multi-Step Hint Structure & Breakdown', () => {
     const step32 = trace.steps.find((s) => s.c === 2 && s.r === 1);
     expect(step32).toBeDefined();
     expect(step32!.explanation).toContain(
-      "Farm: adjacent Windmill would also be in Row 2, exceeding Row 2's limit of 1 building"
+      'Farm: its Windmill would also be in Row 2 (limit 1)'
     );
+    // House, Farm, and Windmill all exceed Row 2 (limit 1), so they are grouped into one concise slide!
+    const groupedRow2Slide = step32!.steps!.find((s) => s.message.includes('Row 2 (limit 1)'));
+    expect(groupedRow2Slide).toBeDefined();
+    expect(groupedRow2Slide!.message).toContain('House');
+    expect(groupedRow2Slide!.message).toContain('Farm');
+    expect(groupedRow2Slide!.message).toContain('Windmill');
+    expect(groupedRow2Slide!.highlightLine).toEqual({
+      axis: 'row',
+      index: 1,
+      tone: 'conflict'
+    });
   });
 
-  it('generates visual What-If hypotheticalPlacements walkthrough steps and clears them on the final slide when lookahead is used', () => {
+  it('generates visual What-If hypotheticalPlacements walkthrough steps and clears whatif overlays on the final slide when lookahead is used', () => {
     const level112 = getCampaignLevel(112);
     const trace = solveByDeduction(level112);
     expect(trace.solved).toBe(true);
     expect(trace.lookaheadCount).toBeLessThanOrEqual(2);
 
-    const stepWithHypothetical = trace.steps.find((s) =>
-      s.steps?.some(
-        (sl) => sl.hypotheticalPlacements && sl.hypotheticalPlacements.length > 0
+    const stepWithWhatIf = trace.steps.find((s) =>
+      s.steps?.some((sl) =>
+        sl.hypotheticalPlacements?.some((h) => !h.style || h.style === 'whatif')
       )
     );
-    expect(stepWithHypothetical).toBeDefined();
-    const slides = stepWithHypothetical!.steps!;
-    // At least one slide has non-empty hypotheticalPlacements
-    const whatIfSlides = slides.filter(
-      (sl) => sl.hypotheticalPlacements && sl.hypotheticalPlacements.length > 0
+    expect(stepWithWhatIf).toBeDefined();
+    const slides = stepWithWhatIf!.steps!;
+    // At least two slides carry temporary 'whatif' hypotheticalPlacements
+    const whatIfSlides = slides.filter((sl) =>
+      sl.hypotheticalPlacements?.some((h) => !h.style || h.style === 'whatif')
     );
     expect(whatIfSlides.length).toBeGreaterThanOrEqual(2);
-    // Final slide clears hypotheticalPlacements back to empty
+    // Final slide has zero 'whatif' hypotheticalPlacements remaining
     const finalSlide = slides[slides.length - 1];
-    expect(finalSlide.hypotheticalPlacements).toEqual([]);
+    const remainingWhatIfs = (finalSlide.hypotheticalPlacements ?? []).filter(
+      (h) => !h.style || h.style === 'whatif'
+    );
+    expect(remainingWhatIfs).toEqual([]);
+  });
+
+  it('visually highlights ONE_PER_LINE conflicts with a rejected ghost, red conflict line, and existing building ring', () => {
+    const level: LevelDefinition = {
+      id: 999,
+      chapter: 1,
+      chapterName: 'Test',
+      title: 'One Per Line Visual Test',
+      size: 4,
+      initialGrid: [
+        ['empty', 'tree', 'empty', 'empty'],
+        ['empty', 'empty', 'empty', 'empty'],
+        ['empty', 'empty', 'empty', 'empty'],
+        ['empty', 'empty', 'empty', 'empty']
+      ],
+      rowClues: [1, 1, 1, 0],
+      colClues: [2, 1, 0, 0],
+      inventory: {
+        house: 2,
+        woodcutter: 1,
+        farm: 0,
+        windmill: 0,
+        town_hall: 0,
+        road: 0
+      },
+      solution: [
+        ['woodcutter', 'tree', 'empty', 'empty'],
+        ['house', 'empty', 'empty', 'empty'],
+        ['empty', 'house', 'empty', 'empty'],
+        ['empty', 'empty', 'empty', 'empty']
+      ],
+      difficulty: 'Easy'
+    };
+
+    // Place Woodcutter at (1, 1) and existing House at (2, 3) in Column 2; mark already-complete rows/cols
+    const grid = level.initialGrid.map((r) => [...r]);
+    grid[0][0] = 'woodcutter';
+    grid[2][1] = 'house'; // existing House in Column 2
+    const marks = Array.from({ length: 4 }, () => Array(4).fill(false));
+    marks[0][2] = true;
+    marks[1][1] = true;
+    marks[1][2] = true;
+    marks[2][0] = true;
+    marks[2][2] = true;
+    marks[3].fill(true);
+    for (let r = 0; r < 4; r++) marks[r][3] = true;
+
+    // Woodcutter at (1, 1) has neighbors (2, 1)=tree and (1, 2)=open -> single open spot, collapses to 1 slide!
+    const hint1 = getNextHint(grid, marks, level);
+    expect(hint1?.ruleName).toBe('Woodcutter Needs House');
+    expect(hint1?.steps).toHaveLength(1);
+    expect(hint1!.steps![0].hypotheticalPlacements).toEqual([
+      { r: 1, c: 0, tileType: 'house', style: 'target' }
+    ]);
+
+    // Now test ONE_PER_LINE visual: Woodcutter at (2, 2) with open neighbors (1, 2) and (2, 1);
+    // Farm at (3, 1) allows Windmill at (2, 1), while existing House at (2, 4) blocks House at (2, 1) via ONE_PER_LINE_RULE!
+    const grid2: TileType[][] = [
+      ['empty', 'empty', 'farm', 'house'],
+      ['empty', 'woodcutter', 'tree', 'empty'],
+      ['empty', 'empty', 'empty', 'empty'],
+      ['empty', 'house', 'farm', 'empty']
+    ];
+    const marks2 = Array.from({ length: 4 }, () => Array(4).fill(false));
+    marks2[1][3] = true; // Column 4 already has its House at (4, 1)
+    marks2[2].fill(true); // Row 3 clue is 0, so (2, 3) is already grass -> should be skipped!
+    marks2[3][0] = true;
+    marks2[3][3] = true;
+    const level2: LevelDefinition = {
+      ...level,
+      initialGrid: [
+        ['empty', 'empty', 'empty', 'empty'],
+        ['empty', 'empty', 'tree', 'empty'],
+        ['empty', 'empty', 'empty', 'empty'],
+        ['empty', 'empty', 'empty', 'empty']
+      ],
+      rowClues: [3, 2, 0, 2],
+      colClues: [1, 3, 2, 1],
+      inventory: {
+        house: 3,
+        woodcutter: 1,
+        farm: 2,
+        windmill: 1,
+        town_hall: 0,
+        road: 0
+      },
+      solution: [
+        ['empty', 'windmill', 'farm', 'house'],
+        ['house', 'woodcutter', 'tree', 'empty'],
+        ['empty', 'empty', 'empty', 'empty'],
+        ['empty', 'house', 'farm', 'empty']
+      ]
+    };
+
+    const hint2 = getNextHint(grid2, marks2, level2);
+    expect(hint2?.ruleName).toBe('Woodcutter Needs House');
+    // (2, 3) is already grass so it's skipped! Only (2, 1) is explained as discarded (ONE_PER_LINE_RULE):
+    expect(hint2?.steps).toHaveLength(3);
+    const colConflictStep = hint2!.steps![1];
+    expect(colConflictStep.message).toContain("(2, 1) can't be a House");
+    expect(colConflictStep.message).toContain('already has a House');
+    expect(colConflictStep.discardedCells).toEqual([{ r: 0, c: 1 }]);
+    expect(colConflictStep.hypotheticalPlacements).toEqual([
+      { r: 0, c: 1, tileType: 'house', style: 'rejected' }
+    ]);
+    expect(colConflictStep.highlightLine?.tone).toBe('conflict');
+    expect(colConflictStep.conflictCells?.length).toBe(1);
   });
 });

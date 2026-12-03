@@ -215,12 +215,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             activeHintStep?.highlightLine?.axis === 'col' &&
               activeHintStep.highlightLine.index === c
           );
+          const isColHintConflict =
+            isColHinted && activeHintStep?.highlightLine?.tone === 'conflict';
 
           return (
             <button
               key={`col-${c}`}
               type="button"
-              className={`clue-badge col-clue status-${status} ${remaining === 0 ? 'clue-zero' : ''} ${isColAnimating ? 'clue-animating' : ''} ${isColHinted ? 'clue-hint-highlight' : ''}`}
+              className={`clue-badge col-clue status-${status} ${remaining === 0 ? 'clue-zero' : ''} ${isColAnimating ? 'clue-animating' : ''} ${isColHinted ? (isColHintConflict ? 'clue-hint-conflict' : 'clue-hint-highlight') : ''}`}
               onClick={() => onLineClueClick('col', c)}
               title={
                 remaining === 0
@@ -254,12 +256,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             activeHintStep?.highlightLine?.axis === 'row' &&
               activeHintStep.highlightLine.index === r
           );
+          const isRowHintConflict =
+            isRowHinted && activeHintStep?.highlightLine?.tone === 'conflict';
 
           return (
             <React.Fragment key={`row-${r}`}>
               <button
                 type="button"
-                className={`clue-badge row-clue status-${rowStatus} ${rowRemaining === 0 ? 'clue-zero' : ''} ${isRowAnimating ? 'clue-animating' : ''} ${isRowHinted ? 'clue-hint-highlight' : ''}`}
+                className={`clue-badge row-clue status-${rowStatus} ${rowRemaining === 0 ? 'clue-zero' : ''} ${isRowAnimating ? 'clue-animating' : ''} ${isRowHinted ? (isRowHintConflict ? 'clue-hint-conflict' : 'clue-hint-highlight') : ''}`}
                 onClick={() => onLineClueClick('row', r)}
                 title={
                   rowRemaining === 0
@@ -295,6 +299,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 const isHintDiscarded = Boolean(
                   activeHintStep?.discardedCells?.some((cell) => cell.r === r && cell.c === c)
                 );
+                const isHintConflict = Boolean(
+                  activeHintStep?.conflictCells?.some((cell) => cell.r === r && cell.c === c)
+                );
+                const isHintPerimeter = Boolean(
+                  activeHintStep?.perimeterCenter &&
+                    Math.abs(activeHintStep.perimeterCenter.r - r) <= 1 &&
+                    Math.abs(activeHintStep.perimeterCenter.c - c) <= 1
+                );
                 const isHintTarget = Boolean(
                   activeHintStep?.targetCell
                     ? activeHintStep.targetCell.r === r && activeHintStep.targetCell.c === c
@@ -307,12 +319,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       (activeHintStep.highlightLine.axis === 'col' &&
                         activeHintStep.highlightLine.index === c))
                 );
+                const isHintLineConflict =
+                  isHintLine && activeHintStep?.highlightLine?.tone === 'conflict';
                 const hypothetical =
                   tile === 'empty'
                     ? activeHintStep?.hypotheticalPlacements?.find(
                         (h) => h.r === r && h.c === c
                       )
                     : undefined;
+                const hypStyle = hypothetical?.style ?? 'whatif';
                 const effectiveTile: TileType =
                   hypothetical &&
                   hypothetical.tileType !== 'empty' &&
@@ -366,7 +381,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   tile === 'woodcutter' || tile === 'farm' || tile === 'town_hall';
 
                 const roadConns =
-                  tile === 'road'
+                  effectiveTile === 'road'
                     ? computeRoadConnections(grid, r, c)
                     : isRoadBuilding
                     ? computeBuildingRoadConnections(grid, r, c)
@@ -430,9 +445,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       isHintFocus ? 'tile-hint-focus' : '',
                       isHintCandidate ? 'tile-hint-candidate' : '',
                       isHintDiscarded ? 'tile-hint-discarded' : '',
+                      isHintConflict ? 'tile-hint-conflict' : '',
+                      isHintPerimeter ? 'tile-hint-perimeter' : '',
                       isHintTarget ? 'tile-hint-target tile-hinted' : '',
-                      isHintLine ? 'tile-hint-line' : '',
-                      hypothetical ? 'tile-hypothetical' : '',
+                      isHintLine
+                        ? isHintLineConflict
+                          ? 'tile-hint-line-conflict'
+                          : 'tile-hint-line'
+                        : '',
+                      hypothetical
+                        ? hypStyle === 'rejected'
+                          ? 'tile-hypothetical-rejected'
+                          : hypStyle === 'target'
+                          ? 'tile-hypothetical-target'
+                          : 'tile-hypothetical'
+                        : '',
                       isSelected ? 'tile-selected' : '',
                       isJustPlacedRoad ? 'tile-just-placed' : '',
                       isNewlyBuilt ? 'tile-building-active' : '',
@@ -483,8 +510,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       groundFaunaState={tileGroundFauna}
                       chickenState={tileGroundFauna}
                       butterflyState={tileButterfly}
+                      disableSmoke={Boolean(hypothetical)}
                     />
-                    {hypothetical && (
+                    {hypothetical && hypStyle === 'whatif' && (
                       <span
                         className="tile-hypothetical-badge"
                         aria-label="What-If temporary placement"

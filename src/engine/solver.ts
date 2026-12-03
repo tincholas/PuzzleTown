@@ -143,6 +143,7 @@ export type EliminationReason =
       index: number;
       limit: number;
       forcedPartnerType: BuildingType;
+      partnerCoords?: Coord[];
     }
   | {
       type: 'TOWN_HALL_PERIMETER_OBSTACLE';
@@ -191,6 +192,7 @@ export type EliminationReason =
       index: number;
       buildingType: BuildingType;
       spotsLabel: string;
+      spotCoords?: Coord[];
       sourceCoord: Coord;
       sourceType: TileType;
     }
@@ -212,6 +214,7 @@ export type EliminationReason =
   | {
       type: 'TOO_FAR_FROM_TOWN_HALL';
       maxRoads: number;
+      townHallCoord?: Coord;
     }
   | { type: 'DEAD_END_ROAD' }
   | { type: 'NOT_ON_ROAD_PATH' }
@@ -229,6 +232,40 @@ export type EliminationReason =
       details?: ContradictionDetails;
     };
 
+function plural(n: number, singular: string, pluralForm?: string): string {
+  return `${n} ${n === 1 ? singular : (pluralForm ?? `${singular}s`)}`;
+}
+
+function joinNames(names: string[], conj: 'or' | 'and' = 'or'): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} ${conj} ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, ${conj} ${names[names.length - 1]}`;
+}
+
+function formatBuildingList(
+  buildings: BuildingType[],
+  conj: 'or' | 'and' = 'or'
+): string {
+  return joinNames(buildings.map(formatTileName), conj);
+}
+
+function isBuildingExhaustedInTray(
+  b: BuildingType,
+  reason: EliminationReason | string | undefined,
+  remainingInTray?: Partial<Record<BuildingType, number>>
+): boolean {
+  if (remainingInTray && (remainingInTray[b] ?? 0) <= 0) return true;
+  if (
+    reason &&
+    typeof reason !== 'string' &&
+    reason.type === 'INVENTORY_EXHAUSTED'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function formatEliminationReason(
   r: number,
   c: number,
@@ -244,13 +281,13 @@ export function formatEliminationReason(
     case 'NO_ADJACENT_TREE':
       return 'no adjacent Tree';
     case 'NO_ADJACENT_HOUSE':
-      return 'no adjacent spot for a House';
+      return 'no room for a House nearby';
     case 'NO_ADJACENT_FARM':
-      return 'no adjacent spot for a Farm';
+      return 'no adjacent Farm';
     case 'NO_ADJACENT_WINDMILL':
-      return 'no adjacent spot for a Windmill';
+      return 'no adjacent Windmill';
     case 'NO_ADJACENT_PARTNER':
-      return 'no adjacent spot for a Woodcutter or Farm';
+      return 'no adjacent Woodcutter or Farm';
     case 'LINE_LIMIT_EXCEEDED': {
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
@@ -261,65 +298,61 @@ export function formatEliminationReason(
             ? 'Windmill'
             : tile === 'windmill'
               ? 'Farm'
-              : 'Woodcutter/Farm';
-      return `adjacent ${partnerName} would also be in ${lineName}, exceeding ${lineName}'s limit of ${reason.limit} building`;
+              : 'Woodcutter or Farm';
+      return `its ${partnerName} would also be in ${lineName} (limit ${reason.limit})`;
     }
     case 'TOWN_HALL_PERIMETER_OBSTACLE':
       return `perimeter blocked by ${formatTileName(reason.obstacleType)} at ${xy(reason.obstacleCoord.r, reason.obstacleCoord.c)}`;
     case 'IN_TOWN_HALL_PERIMETER':
-      return `in Town Hall perimeter around ${xy(reason.townHallCoord.r, reason.townHallCoord.c)}`;
+      return `too close to Town Hall at ${xy(reason.townHallCoord.r, reason.townHallCoord.c)}`;
     case 'NO_ROAD_EXIT':
-      return 'no orthogonal exit for a Road';
+      return 'no open exit for a Road';
     case 'TOWN_HALL_OVERFILLS_LINE': {
       if (reason.explanation) {
         return reason.explanation;
       }
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
-      return `Town Hall would overfill ${lineName} (limit of ${reason.limit})`;
+      return `would overfill ${lineName} (limit ${reason.limit})`;
     }
     case 'LINE_CLUE_ZERO': {
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
-      return `${lineName} clue is 0`;
+      return `${lineName} needs 0 buildings`;
     }
     case 'LINE_QUOTA_SATISFIED': {
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
-      const desc =
-        reason.placedDesc && reason.placedDesc.length > 0
-          ? ` (${reason.placedDesc.join(', ')})`
-          : '';
-      return `${lineName} already has all ${reason.quota} building(s) placed${desc}`;
+      return `${lineName} already has ${reason.quota === 1 ? 'its 1 building' : `all ${reason.quota} buildings`}`;
     }
     case 'ONE_PER_LINE_RULE': {
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
-      return `${lineName} already has a ${formatTileName(reason.buildingType)} at ${xy(reason.existingCoord.r, reason.existingCoord.c)}`;
+      return `${lineName} already has a ${formatTileName(reason.buildingType)}`;
     }
     case 'NO_TOUCHING_SAME_BUILDING':
-      return `touches ${formatTileName(reason.buildingType)} at ${xy(reason.existingCoord.r, reason.existingCoord.c)}`;
+      return `touches another ${formatTileName(reason.buildingType)}`;
     case 'POINTING_LINE': {
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
-      return `${lineName}'s ${formatTileName(reason.buildingType)} must sit at ${reason.spotsLabel} next to the ${formatTileName(reason.sourceType)} at ${xy(reason.sourceCoord.r, reason.sourceCoord.c)}`;
+      return `${lineName}'s ${formatTileName(reason.buildingType)} must sit next to the ${formatTileName(reason.sourceType)} at ${xy(reason.sourceCoord.r, reason.sourceCoord.c)}`;
     }
     case 'PARTNER_FORCED':
       return `must be a ${reason.allowedTypes.map(formatTileName).join(' or ')} for the ${formatTileName(reason.sourceType)} at ${xy(reason.sourceCoord.r, reason.sourceCoord.c)}`;
     case 'BUILDING_PARTNER_REQUIRED':
-      return `must contain a partner building for the ${xy(reason.sourceCoord.r, reason.sourceCoord.c)} building`;
+      return `must hold a partner for the building at ${xy(reason.sourceCoord.r, reason.sourceCoord.c)}`;
     case 'INVENTORY_EXHAUSTED':
-      return `all ${reason.count} ${formatTileName(reason.tileType)}(s) already placed`;
+      return `no ${formatTileName(reason.tileType)} left`;
     case 'TOO_FAR_FROM_TOWN_HALL':
-      return `too far from Town Hall to connect within ${reason.maxRoads} Road(s)`;
+      return `too far from Town Hall (${plural(reason.maxRoads, 'Road')} max)`;
     case 'DEAD_END_ROAD':
-      return 'would be a dead-end road';
+      return 'would be a dead-end Road';
     case 'NOT_ON_ROAD_PATH':
       return 'not on the Road path to Town Hall';
     case 'LINE_MUST_BE_FILLED': {
       const lineName =
         reason.axis === 'row' ? `Row ${reason.index + 1}` : `Column ${reason.index + 1}`;
-      return `${lineName} needs ${reason.needed} building(s), and ${reason.spotText}${reason.discText}`;
+      return `${lineName} needs ${plural(reason.needed, 'building')}, and ${reason.spotText}${reason.discText}`;
     }
     case 'CONTRADICTION':
       return reason.contradiction;
@@ -330,12 +363,17 @@ export function formatDisqualifiedCellReason(
   r: number,
   c: number,
   reasons: Partial<Record<TileType, EliminationReason | string>>,
-  level: LevelDefinition
+  level: LevelDefinition,
+  remainingInTray?: Partial<Record<BuildingType, number>>
 ): string {
-  if (level.rowClues[r] === 0) return `Row ${r + 1} clue is 0`;
-  if (level.colClues[c] === 0) return `Column ${c + 1} clue is 0`;
+  if (level.rowClues[r] === 0) return `Row ${r + 1} needs 0 buildings`;
+  if (level.colClues[c] === 0) return `Column ${c + 1} needs 0 buildings`;
 
-  const activeBuildings = BUILDING_TYPES.filter((b) => (level.inventory[b] ?? 0) > 0);
+  const activeBuildings = BUILDING_TYPES.filter(
+    (b) =>
+      (level.inventory[b] ?? 0) > 0 &&
+      !isBuildingExhaustedInTray(b, reasons[b], remainingInTray)
+  );
   const activeReasons = activeBuildings
     .map((b) => reasons[b])
     .filter((reason): reason is EliminationReason | string => Boolean(reason));
@@ -367,13 +405,17 @@ export function formatDisqualifiedCellReason(
   if (items.length > 0) return items.join(', ');
 
   const allRecorded = Object.entries(reasons)
-    .filter(([t]) => isBuilding(t as TileType))
+    .filter(
+      ([t, reason]) =>
+        isBuilding(t as TileType) &&
+        !isBuildingExhaustedInTray(t as BuildingType, reason, remainingInTray)
+    )
     .map(
       ([t, reason]) =>
         `not ${formatTileName(t as TileType)}: ${formatEliminationReason(r, c, t as TileType, reason!)}`
     );
 
-  return allRecorded.length > 0 ? allRecorded.join(', ') : 'no building type can fit here';
+  return allRecorded.length > 0 ? allRecorded.join(', ') : 'no building can fit here';
 }
 
 export function summarizeCellNonBuildingReason(
@@ -382,8 +424,8 @@ export function summarizeCellNonBuildingReason(
   reasons: Partial<Record<TileType, EliminationReason | string>>,
   level: LevelDefinition
 ): string {
-  if (level.rowClues[r] === 0) return `Row ${r + 1} clue is 0`;
-  if (level.colClues[c] === 0) return `Column ${c + 1} clue is 0`;
+  if (level.rowClues[r] === 0) return `Row ${r + 1} needs 0 buildings`;
+  if (level.colClues[c] === 0) return `Column ${c + 1} needs 0 buildings`;
 
   const houseReason = reasons['house'];
   if (
@@ -395,50 +437,36 @@ export function summarizeCellNonBuildingReason(
   }
 
   const parts: string[] = [];
-  if (reasons['woodcutter']) {
-    parts.push(formatEliminationReason(r, c, 'woodcutter', reasons['woodcutter']));
-  }
-  if (reasons['house']) {
-    parts.push(formatEliminationReason(r, c, 'house', reasons['house']));
-  }
-  if (reasons['farm']) {
-    const fStr = formatEliminationReason(r, c, 'farm', reasons['farm']);
-    if (!parts.includes(fStr)) {
-      parts.push(fStr);
+  for (const b of BUILDING_TYPES) {
+    const rObj = reasons[b];
+    if (rObj && !isBuildingExhaustedInTray(b, rObj)) {
+      const str = formatEliminationReason(r, c, b, rObj);
+      if (!parts.includes(str)) {
+        parts.push(str);
+      }
     }
-  }
-  if (reasons['windmill']) {
-    const wStr = formatEliminationReason(r, c, 'windmill', reasons['windmill']);
-    if (!parts.includes(wStr)) {
-      parts.push(wStr);
-    }
-  }
-  if (reasons['town_hall']) {
-    parts.push(formatEliminationReason(r, c, 'town_hall', reasons['town_hall']));
   }
 
   if (parts.length > 0) {
     return parts.join(', ');
   }
 
-  const allRecorded = Object.entries(reasons)
-    .filter(([t]) => isBuilding(t as TileType))
-    .map(
-      ([t, text]) =>
-        `${formatTileName(t as TileType)} (${formatEliminationReason(r, c, t as TileType, text!)})`
-    );
-
-  return allRecorded.length > 0 ? allRecorded.join(', ') : 'no building can fit here';
+  return 'no building can fit here';
 }
 
 export function getDetailedCellDisqualificationPoints(
   r: number,
   c: number,
   reasons: Partial<Record<TileType, EliminationReason | string>>,
-  level: LevelDefinition
+  level: LevelDefinition,
+  remainingInTray?: Partial<Record<BuildingType, number>>
 ): string[] {
   const points: string[] = [];
-  const activeBuildings = BUILDING_TYPES.filter((b) => (level.inventory[b] ?? 0) > 0);
+  const activeBuildings = BUILDING_TYPES.filter(
+    (b) =>
+      (level.inventory[b] ?? 0) > 0 &&
+      !isBuildingExhaustedInTray(b, reasons[b], remainingInTray)
+  );
 
   for (const b of activeBuildings) {
     const rawReason = reasons[b];
@@ -450,7 +478,7 @@ export function getDetailedCellDisqualificationPoints(
     } else if (b === 'town_hall') {
       const text = rawReason
         ? formatEliminationReason(r, c, 'town_hall', rawReason)
-        : 'perimeter requirements not met';
+        : 'perimeter blocked';
       points.push(`Town Hall: ${text}`);
     } else if (b === 'house') {
       const text = rawReason
@@ -460,7 +488,7 @@ export function getDetailedCellDisqualificationPoints(
     } else if (b === 'farm') {
       const text = rawReason
         ? formatEliminationReason(r, c, 'farm', rawReason)
-        : 'no adjacent House';
+        : 'no room for a House nearby';
       points.push(`Farm: ${text}`);
     } else if (b === 'windmill') {
       const text = rawReason
@@ -470,11 +498,377 @@ export function getDetailedCellDisqualificationPoints(
     }
   }
 
-  if (level.inventory.road > 0 && reasons['road']) {
-    points.push(`Road: ${formatEliminationReason(r, c, 'road', reasons['road'])}`);
+  return points;
+}
+
+/**
+ * Builds a single visual-first elimination slide for one tile (or a grouped set of buildings
+ * eliminated at (r, c) for the same reason). Automatically attaches rejected ghost sprites,
+ * red conflict outlines, conflicting existing tiles, and 3x3 Town Hall perimeter shading.
+ */
+function buildVisualEliminationStep(
+  r: number,
+  c: number,
+  tiles: PlaceableType[],
+  reason: EliminationReason | string | undefined,
+  title: string,
+  extraFocus?: Coord[],
+  customReasonText?: string
+): HintStep {
+  const isSingle = tiles.length === 1;
+  const singleTile = isSingle ? tiles[0] : null;
+  const reasonText =
+    customReasonText ??
+    (reason ? formatEliminationReason(r, c, singleTile ?? 'house', reason) : undefined);
+
+  const subjectLabel = isSingle
+    ? `a ${formatTileName(singleTile!)}`
+    : `a ${joinNames(tiles.map(formatTileName), 'or')}`;
+
+  const message = reasonText
+    ? `${xy(r, c)} can't be ${subjectLabel} — ${reasonText}.`
+    : `${xy(r, c)} can't be ${subjectLabel}.`;
+
+  const step: HintStep = {
+    title,
+    message,
+    discardedCells: [{ r, c }]
+  };
+
+  const focusList: Coord[] = extraFocus ? [...extraFocus] : [];
+  const conflictList: Coord[] = [];
+  const hypotheticals: HypotheticalPlacement[] = [];
+
+  if (singleTile) {
+    hypotheticals.push({ r, c, tileType: singleTile, style: 'rejected' });
   }
 
-  return points;
+  if (reason && typeof reason !== 'string') {
+    switch (reason.type) {
+      case 'ONE_PER_LINE_RULE':
+        step.highlightLine = {
+          axis: reason.axis,
+          index: reason.index,
+          tone: 'conflict'
+        };
+        conflictList.push(reason.existingCoord);
+        break;
+      case 'NO_TOUCHING_SAME_BUILDING':
+        conflictList.push(reason.existingCoord);
+        break;
+      case 'TOWN_HALL_PERIMETER_OBSTACLE':
+        step.perimeterCenter = { r, c };
+        conflictList.push(reason.obstacleCoord);
+        break;
+      case 'IN_TOWN_HALL_PERIMETER':
+        step.perimeterCenter = reason.townHallCoord;
+        conflictList.push(reason.townHallCoord);
+        break;
+      case 'LINE_LIMIT_EXCEEDED':
+        step.highlightLine = {
+          axis: reason.axis,
+          index: reason.index,
+          tone: 'conflict'
+        };
+        if (reason.partnerCoords && reason.partnerCoords.length > 0) {
+          if (isSingle && reason.partnerCoords.length === 1) {
+            const pCoord = reason.partnerCoords[0];
+            const partnerPreview: TileType | 'building' =
+              singleTile === 'house' ? 'building' : reason.forcedPartnerType;
+            hypotheticals.push({
+              r: pCoord.r,
+              c: pCoord.c,
+              tileType: partnerPreview,
+              style: 'rejected'
+            });
+            step.candidateCells = [pCoord];
+          } else {
+            step.candidateCells = reason.partnerCoords;
+          }
+        }
+        break;
+      case 'POINTING_LINE':
+        step.highlightLine = {
+          axis: reason.axis,
+          index: reason.index,
+          tone: 'conflict'
+        };
+        if (
+          !focusList.some(
+            (f) => f.r === reason.sourceCoord.r && f.c === reason.sourceCoord.c
+          )
+        ) {
+          focusList.push(reason.sourceCoord);
+        }
+        if (reason.spotCoords && reason.spotCoords.length > 0) {
+          step.candidateCells = reason.spotCoords;
+        }
+        break;
+      case 'TOO_FAR_FROM_TOWN_HALL':
+        if (
+          reason.townHallCoord &&
+          !focusList.some(
+            (f) =>
+              f.r === reason.townHallCoord!.r && f.c === reason.townHallCoord!.c
+          )
+        ) {
+          focusList.push(reason.townHallCoord);
+        }
+        break;
+      case 'LINE_CLUE_ZERO':
+      case 'LINE_QUOTA_SATISFIED':
+        step.highlightLine = {
+          axis: reason.axis,
+          index: reason.index,
+          tone: 'conflict'
+        };
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (focusList.length > 0) {
+    step.focusCells = focusList;
+  }
+  if (conflictList.length > 0) {
+    step.conflictCells = conflictList;
+  }
+  if (hypotheticals.length > 0) {
+    step.hypotheticalPlacements = hypotheticals;
+  }
+
+  return step;
+}
+
+interface EliminationGroup {
+  key: string;
+  buildings: BuildingType[];
+  representativeReason: EliminationReason | string | undefined;
+  customReasonText?: string;
+}
+
+function getEliminationGroupMeta(
+  r: number,
+  c: number,
+  b: BuildingType,
+  reason: EliminationReason | string | undefined
+): { key: string; reasonObj: EliminationReason | string | undefined } {
+  if (!reason) {
+    return { key: `FALLBACK:${b}`, reasonObj: undefined };
+  }
+  if (typeof reason === 'string') {
+    return { key: `STR:${reason}`, reasonObj: reason };
+  }
+  switch (reason.type) {
+    case 'NO_ADJACENT_HOUSE':
+    case 'NO_ADJACENT_PARTNER':
+    case 'NO_ADJACENT_FARM':
+    case 'NO_ADJACENT_WINDMILL':
+      return { key: 'NO_ADJACENT_PARTNER_GROUP', reasonObj: reason };
+    case 'LINE_LIMIT_EXCEEDED':
+      return {
+        key: `LINE_LIMIT_EXCEEDED:${reason.axis}:${reason.index}:${reason.limit}`,
+        reasonObj: reason
+      };
+    case 'IN_TOWN_HALL_PERIMETER':
+      return {
+        key: `IN_TOWN_HALL_PERIMETER:${reason.townHallCoord.r},${reason.townHallCoord.c}`,
+        reasonObj: reason
+      };
+    case 'NO_ROAD_EXIT':
+      return { key: 'NO_ROAD_EXIT', reasonObj: reason };
+    case 'TOO_FAR_FROM_TOWN_HALL':
+      return {
+        key: `TOO_FAR_FROM_TOWN_HALL:${reason.maxRoads}`,
+        reasonObj: reason
+      };
+    case 'LINE_CLUE_ZERO':
+      return {
+        key: `LINE_CLUE_ZERO:${reason.axis}:${reason.index}`,
+        reasonObj: reason
+      };
+    case 'LINE_QUOTA_SATISFIED':
+      return {
+        key: `LINE_QUOTA_SATISFIED:${reason.axis}:${reason.index}`,
+        reasonObj: reason
+      };
+    default:
+      return {
+        key: `SINGLE:${b}:${reason.type}:${formatEliminationReason(r, c, b, reason)}`,
+        reasonObj: reason
+      };
+  }
+}
+
+/**
+ * Groups multiple eliminated building types at (r, c) that share the same logical reason
+ * into concise, visual HintSteps. Automatically skips buildings with 0 remaining in the tray.
+ */
+function buildGroupedEliminationSteps(
+  r: number,
+  c: number,
+  candidateBuildings: BuildingType[],
+  reasons: Partial<Record<TileType, EliminationReason | string>>,
+  title: string,
+  remainingInTray?: Partial<Record<BuildingType, number>>,
+  extraFocus?: Coord[]
+): HintStep[] {
+  const directGroups = new Map<string, EliminationGroup>();
+  const contradictionBuildings: Array<{
+    building: BuildingType;
+    reason: Extract<EliminationReason, { type: 'CONTRADICTION' }>;
+  }> = [];
+
+  for (const b of candidateBuildings) {
+    const rawReason = reasons[b];
+    if (isBuildingExhaustedInTray(b, rawReason, remainingInTray)) {
+      continue;
+    }
+    if (
+      rawReason &&
+      typeof rawReason !== 'string' &&
+      rawReason.type === 'CONTRADICTION'
+    ) {
+      contradictionBuildings.push({ building: b, reason: rawReason });
+      continue;
+    }
+
+    const { key, reasonObj } = getEliminationGroupMeta(r, c, b, rawReason);
+    const existing = directGroups.get(key);
+    if (existing) {
+      existing.buildings.push(b);
+    } else {
+      directGroups.set(key, {
+        key,
+        buildings: [b],
+        representativeReason: reasonObj
+      });
+    }
+  }
+
+  const slides: HintStep[] = [];
+
+  for (const group of directGroups.values()) {
+    let customReasonText: string | undefined = undefined;
+    if (group.key === 'NO_ADJACENT_PARTNER_GROUP') {
+      const typesInGroup = new Set(
+        group.buildings
+          .map((b) => reasons[b])
+          .filter((ro): ro is EliminationReason => Boolean(ro && typeof ro !== 'string'))
+          .map((ro) => ro.type)
+      );
+      if (typesInGroup.size === 1) {
+        const onlyType = typesInGroup.values().next().value!;
+        if (onlyType === 'NO_ADJACENT_HOUSE') {
+          customReasonText = 'no room for a House nearby';
+        } else if (onlyType === 'NO_ADJACENT_PARTNER') {
+          customReasonText = 'no adjacent Woodcutter or Farm';
+        } else if (onlyType === 'NO_ADJACENT_FARM') {
+          customReasonText = 'no adjacent Farm';
+        } else if (onlyType === 'NO_ADJACENT_WINDMILL') {
+          customReasonText = 'no adjacent Windmill';
+        }
+      } else {
+        customReasonText = 'no adjacent spot for a partner building';
+      }
+    } else if (
+      group.buildings.length > 1 &&
+      group.representativeReason &&
+      typeof group.representativeReason !== 'string' &&
+      group.representativeReason.type === 'LINE_LIMIT_EXCEEDED'
+    ) {
+      const lr = group.representativeReason;
+      const lineName = lr.axis === 'row' ? `Row ${lr.index + 1}` : `Column ${lr.index + 1}`;
+      const partnerTypes = new Set(
+        group.buildings
+          .map((b) => reasons[b])
+          .filter(
+            (ro): ro is Extract<EliminationReason, { type: 'LINE_LIMIT_EXCEEDED' }> =>
+              Boolean(ro && typeof ro !== 'string' && ro.type === 'LINE_LIMIT_EXCEEDED')
+          )
+          .map((ro) => ro.forcedPartnerType)
+      );
+      const partnerLabel =
+        partnerTypes.size === 1 && partnerTypes.has('house')
+          ? 'their House'
+          : 'their partner';
+      customReasonText = `${partnerLabel} would also be in ${lineName} (limit ${lr.limit})`;
+    }
+
+    slides.push(
+      buildVisualEliminationStep(
+        r,
+        c,
+        group.buildings,
+        group.representativeReason,
+        title,
+        extraFocus,
+        customReasonText
+      )
+    );
+  }
+
+  for (const cb of contradictionBuildings) {
+    if (cb.reason.details) {
+      slides.push(
+        ...buildContradictionWalkthroughSlides(
+          r,
+          c,
+          cb.building,
+          cb.reason.details,
+          `What If ${formatTileName(cb.building)}?`
+        )
+      );
+    } else {
+      const rawText = cb.reason.contradiction;
+      const parts = rawText
+        .split(/(?<=\.)\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const highlightCells: Coord[] = [{ r, c }];
+      for (const m of rawText.matchAll(/\((\d+),\s*(\d+)\)/g)) {
+        const pt = { r: parseInt(m[2], 10) - 1, c: parseInt(m[1], 10) - 1 };
+        if (!highlightCells.some((h) => h.r === pt.r && h.c === pt.c)) {
+          highlightCells.push(pt);
+        }
+      }
+      if (parts.length > 1) {
+        parts.forEach((part, idx) => {
+          const isFirst = idx === 0;
+          const isLast = idx === parts.length - 1;
+          slides.push({
+            title: `What If ${formatTileName(cb.building)}?`,
+            message: isFirst
+              ? `${formatTileName(cb.building)} at ${xy(r, c)} would ${part}`
+              : part,
+            focusCells: [{ r, c }],
+            candidateCells: highlightCells,
+            discardedCells: isLast ? [{ r, c }] : undefined,
+            hypotheticalPlacements: [
+              {
+                r,
+                c,
+                tileType: cb.building,
+                style: isLast ? 'rejected' : 'whatif'
+              }
+            ]
+          });
+        });
+      } else {
+        slides.push({
+          title: `What If ${formatTileName(cb.building)}?`,
+          message: `${formatTileName(cb.building)} at ${xy(r, c)} would ${rawText}`,
+          focusCells: [{ r, c }],
+          candidateCells: highlightCells.length > 1 ? highlightCells : undefined,
+          discardedCells: [{ r, c }],
+          hypotheticalPlacements: [{ r, c, tileType: cb.building, style: 'rejected' }]
+        });
+      }
+    }
+  }
+
+  return slides;
 }
 
 export function buildContradictionWalkthroughSlides(
@@ -492,14 +886,14 @@ export function buildContradictionWalkthroughSlides(
   };
   const currentList = () => Array.from(activeMap.values());
 
-  setPlacement({ r, c, tileType: candidate });
+  setPlacement({ r, c, tileType: candidate, style: 'whatif' });
 
   // 1. "Suppose..." slide
   slides.push({
     title: `${baseTitle} — What If?`,
     message:
       candidate === 'empty'
-        ? `Suppose ${xy(r, c)} were left empty (no building)...`
+        ? `Suppose ${xy(r, c)} were left empty...`
         : `Suppose we placed a ${formatTileName(candidate)} at ${xy(r, c)}...`,
     focusCells: [{ r, c }],
     hypotheticalPlacements: currentList()
@@ -508,7 +902,7 @@ export function buildContradictionWalkthroughSlides(
   // 2. Intermediate forced wave slides (1–2 steps)
   for (const wStep of details.walkthroughSteps) {
     for (const p of wStep.placements) {
-      setPlacement(p);
+      setPlacement({ ...p, style: 'whatif' });
     }
     slides.push({
       title: `${baseTitle} — Consequence`,
@@ -522,7 +916,7 @@ export function buildContradictionWalkthroughSlides(
   // 3. Contradiction slide
   slides.push({
     title: `${baseTitle} — Contradiction!`,
-    message: `${details.contradictionMessage} Therefore, ${xy(r, c)} cannot be ${
+    message: `${details.contradictionMessage} So ${xy(r, c)} can't be ${
       candidate === 'empty' ? 'empty' : `a ${formatTileName(candidate)}`
     }.`,
     focusCells: [{ r, c }],
@@ -530,7 +924,9 @@ export function buildContradictionWalkthroughSlides(
       details.contradictionCells && details.contradictionCells.length > 0
         ? details.contradictionCells
         : [{ r, c }],
-    highlightLine: details.contradictionLine,
+    highlightLine: details.contradictionLine
+      ? { ...details.contradictionLine, tone: 'conflict' }
+      : undefined,
     hypotheticalPlacements: currentList()
   });
 
@@ -542,106 +938,122 @@ export function buildCannotHoldBuildingWalkthroughSteps(
   c: number,
   reasons: Partial<Record<TileType, EliminationReason | string>>,
   level: LevelDefinition,
-  ruleName: string
+  ruleName: string,
+  remainingInTray?: Partial<Record<BuildingType, number>>
 ): HintStep[] {
   const activeBuildings = BUILDING_TYPES.filter(
     (b) => (level.inventory[b] ?? 0) > 0
   );
-  const directPoints: string[] = [];
-  const contradictionBuildings: Array<{
-    building: BuildingType;
-    reason: Extract<EliminationReason, { type: 'CONTRADICTION' }>;
-  }> = [];
 
-  for (const b of activeBuildings) {
-    const rawReason = reasons[b];
+  const elimSlides = buildGroupedEliminationSteps(
+    r,
+    c,
+    activeBuildings,
+    reasons,
+    ruleName,
+    remainingInTray
+  );
+
+  // If every active building failed due to a single row/col rule, collapse to 1 slide!
+  if (elimSlides.length === 1 && elimSlides[0].highlightLine) {
+    const onlySlide = elimSlides[0];
+    const r0 = reasons[activeBuildings[0]];
     if (
-      rawReason &&
-      typeof rawReason !== 'string' &&
-      rawReason.type === 'CONTRADICTION'
+      r0 &&
+      typeof r0 !== 'string' &&
+      (r0.type === 'LINE_CLUE_ZERO' || r0.type === 'LINE_QUOTA_SATISFIED')
     ) {
-      contradictionBuildings.push({ building: b, reason: rawReason });
-    } else {
-      const text = rawReason
-        ? formatEliminationReason(r, c, b, rawReason)
-        : 'requirements not met';
-      directPoints.push(`${formatTileName(b)}: ${text}`);
+      return [
+        {
+          title: ruleName,
+          message: `${formatEliminationReason(r, c, 'house', r0)} — mark ${xy(r, c)} as clear ground.`,
+          highlightLine: onlySlide.highlightLine,
+          targetCell: { r, c }
+        }
+      ];
     }
   }
 
-  if (level.inventory.road > 0 && reasons['road']) {
-    const roadR = reasons['road'];
-    if (typeof roadR === 'string' || roadR.type !== 'CONTRADICTION') {
-      directPoints.push(
-        `Road: ${formatEliminationReason(r, c, 'road', roadR)}`
-      );
-    }
-  }
-
-  if (contradictionBuildings.length === 0) {
-    const points = getDetailedCellDisqualificationPoints(r, c, reasons, level);
+  if (elimSlides.length === 0) {
     return [
       {
         title: ruleName,
-        message:
-          `No village buildings can be placed at ${xy(r, c)}:\n` +
-          points.map((p) => `• ${p}`).join('\n'),
-        focusCells: [{ r, c }],
-        candidateCells: [{ r, c }],
-        discardedCells: [{ r, c }]
-      },
-      {
-        title: 'Mark as Clear Ground',
-        message: `Since no buildings can fit at ${xy(r, c)}, mark it as clear ground (Grass).`,
+        message: `All buildings are already placed — mark ${xy(r, c)} as clear ground.`,
         targetCell: { r, c }
       }
     ];
   }
 
-  const steps: HintStep[] = [];
-  if (directPoints.length > 0) {
-    const remainingNames = contradictionBuildings
-      .map((cb) => formatTileName(cb.building))
-      .join(' or ');
-    steps.push({
-      title: ruleName,
-      message:
-        `At ${xy(r, c)}, we can immediately rule out:\n` +
-        directPoints.map((p) => `• ${p}`).join('\n') +
-        `\n\nNow let's see why ${xy(r, c)} also cannot be a ${remainingNames}...`,
-      focusCells: [{ r, c }],
-      candidateCells: [{ r, c }]
-    });
+  return [
+    ...elimSlides,
+    {
+      title: 'Mark Clear Ground',
+      message: `No building fits at ${xy(r, c)} — mark it as clear ground.`,
+      targetCell: { r, c },
+      hypotheticalPlacements: []
+    }
+  ];
+}
+
+function buildPartnerForceSteps(
+  sourceCoord: Coord,
+  target: Coord,
+  partnerType: PlaceableType,
+  title: string,
+  premiseMessage: string,
+  singleSpotMessage: string,
+  finalMessage: string,
+  otherEmpty: Coord[],
+  cellElimReasons: Record<string, Partial<Record<TileType, EliminationReason>>>
+): HintStep[] {
+  const targetPreview: HypotheticalPlacement[] = [
+    { r: target.r, c: target.c, tileType: partnerType, style: 'target' }
+  ];
+
+  // Trivial case: all other neighbors are visibly occupied/obstacles/marked -> 1 crisp slide!
+  if (otherEmpty.length === 0) {
+    return [
+      {
+        title,
+        message: singleSpotMessage,
+        focusCells: [sourceCoord],
+        targetCell: target,
+        hypotheticalPlacements: targetPreview
+      }
+    ];
   }
 
-  for (const cb of contradictionBuildings) {
-    if (cb.reason.details) {
-      steps.push(
-        ...buildContradictionWalkthroughSlides(
-          r,
-          c,
-          cb.building,
-          cb.reason.details,
-          `What If ${formatTileName(cb.building)}?`
-        )
-      );
-    } else {
-      steps.push({
-        title: `What If ${formatTileName(cb.building)}?`,
-        message: `If ${xy(r, c)} were a ${formatTileName(cb.building)}, ${cb.reason.contradiction}.`,
-        focusCells: [{ r, c }],
-        discardedCells: [{ r, c }],
-        hypotheticalPlacements: [{ r, c, tileType: cb.building }]
-      });
+  const steps: HintStep[] = [
+    {
+      title,
+      message: premiseMessage,
+      focusCells: [sourceCoord],
+      candidateCells: [target, ...otherEmpty]
     }
+  ];
+
+  for (const n of otherEmpty) {
+    const reasonObj =
+      cellElimReasons[`${n.r},${n.c}`]?.[partnerType] ??
+      cellElimReasons[`${n.r},${n.c}`]?.['empty'];
+    steps.push(
+      buildVisualEliminationStep(
+        n.r,
+        n.c,
+        [partnerType],
+        reasonObj,
+        title,
+        [sourceCoord]
+      )
+    );
   }
 
   steps.push({
-    title: 'Mark as Clear Ground',
-    message: `Removing the temporary "what-if" preview: since no building type can fit at ${xy(r, c)}, mark it as clear ground (Grass).`,
-    focusCells: [{ r, c }],
-    targetCell: { r, c },
-    hypotheticalPlacements: []
+    title,
+    message: finalMessage,
+    focusCells: [sourceCoord],
+    targetCell: target,
+    hypotheticalPlacements: targetPreview
   });
 
   return steps;
@@ -836,6 +1248,48 @@ export function solveByDeduction(
     ? playerBuildingMarks.map((row) => [...row])
     : Array.from({ length: size }, () => Array(size).fill(false));
 
+  // Track how many of each building remain unplaced in the player's tray on the starting board
+  const remainingInTray: Record<BuildingType, number> = {
+    house: level.inventory.house ?? 0,
+    woodcutter: level.inventory.woodcutter ?? 0,
+    farm: level.inventory.farm ?? 0,
+    windmill: level.inventory.windmill ?? 0,
+    town_hall: level.inventory.town_hall ?? 0
+  };
+  if (startingGrid) {
+    for (let rr = 0; rr < size; rr++) {
+      for (let cc = 0; cc < size; cc++) {
+        const t = startingGrid[rr][cc];
+        if (isBuilding(t)) {
+          remainingInTray[t] = Math.max(0, remainingInTray[t] - 1);
+        }
+      }
+    }
+  }
+
+  /**
+   * Filters orthogonal neighbors to only non-obvious open candidates that actually need explaining.
+   * - For buildings: skips fixed obstacles, placed tiles, AND player-marked grass (visually clear).
+   * - For roads: skips fixed obstacles, placed tiles, AND player-marked building foundations
+   *   (grass does NOT block roads, so grass cells are never filtered out for roads!).
+   */
+  const getExplainableOtherNeighbors = (
+    centerR: number,
+    centerC: number,
+    chosenNeighbor: Coord,
+    targetType: TileType
+  ): Coord[] => {
+    const isRoadTarget = targetType === 'road';
+    return getOrthoNeighbors(size, centerR, centerC).filter((n) => {
+      if (n.r === chosenNeighbor.r && n.c === chosenNeighbor.c) return false;
+      if (isFixedObstacle(level.initialGrid[n.r][n.c])) return false;
+      if (startingGrid && startingGrid[n.r][n.c] !== 'empty') return false;
+      if (!isRoadTarget && playerMarks?.[n.r]?.[n.c]) return false;
+      if (isRoadTarget && playerBuildingMarks?.[n.r]?.[n.c]) return false;
+      return true;
+    });
+  };
+
   const recordElimReason = (
     r: number,
     c: number,
@@ -881,11 +1335,11 @@ export function solveByDeduction(
     chosenNeighbor: Coord,
     targetType: TileType
   ): string => {
-    const otherEmpty = getOrthoNeighbors(size, centerR, centerC).filter(
-      (n) =>
-        (n.r !== chosenNeighbor.r || n.c !== chosenNeighbor.c) &&
-        !isFixedObstacle(level.initialGrid[n.r][n.c]) &&
-        (!startingGrid || startingGrid[n.r][n.c] === 'empty')
+    const otherEmpty = getExplainableOtherNeighbors(
+      centerR,
+      centerC,
+      chosenNeighbor,
+      targetType
     );
     if (otherEmpty.length === 0) return '';
 
@@ -894,8 +1348,8 @@ export function solveByDeduction(
         cellElimReasons[`${n.r},${n.c}`]?.[targetType] ??
         cellElimReasons[`${n.r},${n.c}`]?.['empty'];
       return reasonObj
-        ? `${xy(n.r, n.c)} cannot be a ${formatTileName(targetType)} (${formatEliminationReason(n.r, n.c, targetType, reasonObj)})`
-        : `${xy(n.r, n.c)} cannot be a ${formatTileName(targetType)}`;
+        ? `${xy(n.r, n.c)} can't be a ${formatTileName(targetType)} (${formatEliminationReason(n.r, n.c, targetType, reasonObj)})`
+        : `${xy(n.r, n.c)} can't be a ${formatTileName(targetType)}`;
     });
 
     return ` — ${parts.join('; ')}`;
@@ -928,28 +1382,26 @@ export function solveByDeduction(
 
         if (!isDirectForce) {
           const reasons = cellElimReasons[`${r},${c}`] ?? {};
-          const points = getDetailedCellDisqualificationPoints(r, c, reasons, level);
+          const points = getDetailedCellDisqualificationPoints(
+            r,
+            c,
+            reasons,
+            level,
+            remainingInTray
+          );
 
           finalRuleName = 'No Buildings Fit';
-          finalExplanation = `No village buildings can be placed at ${xy(r, c)} (${points.join('; ')}), so this space must be marked as clear ground (Grass).`;
+          finalExplanation = `No building can fit at ${xy(r, c)} (${points.join('; ')}), so mark it as clear ground.`;
 
           if (!finalSteps) {
-            finalSteps = [
-              {
-                title: 'No Buildings Fit',
-                message:
-                  `No village buildings can be placed at ${xy(r, c)}:\n` +
-                  points.map((p) => `• ${p}`).join('\n'),
-                focusCells: [{ r, c }],
-                candidateCells: [{ r, c }],
-                discardedCells: [{ r, c }]
-              },
-              {
-                title: 'Mark as Clear Ground',
-                message: `Since no buildings can fit at ${xy(r, c)}, this space must be marked as clear ground (Grass).`,
-                targetCell: { r, c }
-              }
-            ];
+            finalSteps = buildCannotHoldBuildingWalkthroughSteps(
+              r,
+              c,
+              reasons,
+              level,
+              finalRuleName,
+              remainingInTray
+            );
           }
         } else if (!finalSteps) {
           const rowMatch = explanation.match(/Row (\d+)/i);
@@ -964,12 +1416,6 @@ export function solveByDeduction(
             {
               title: ruleName,
               message: explanation,
-              highlightLine,
-              candidateCells: [{ r, c }]
-            },
-            {
-              title: ruleName,
-              message: `So ${xy(r, c)} cannot contain a building and must be empty.`,
               highlightLine,
               targetCell: { r, c }
             }
@@ -989,12 +1435,18 @@ export function solveByDeduction(
         let finalRuleName = ruleName;
         let finalExplanation = explanation;
         let finalSteps = customSteps;
+        const targetPreview: HypotheticalPlacement[] = [
+          { r, c, tileType: locked, style: 'target' }
+        ];
 
         if (!isDirectForce) {
-          // Locked by eliminating the last alternative! Build a crystal-clear summary of why `locked` is the only option left.
+          // Locked by eliminating the last alternative! Build a concise, visual walkthrough.
           const reasons = cellElimReasons[`${r},${c}`] ?? {};
           const otherBuildings = BUILDING_TYPES.filter(
-            (b) => b !== locked && level.inventory[b] > 0
+            (b) =>
+              b !== locked &&
+              (level.inventory[b] ?? 0) > 0 &&
+              !isBuildingExhaustedInTray(b, reasons[b], remainingInTray)
           );
           const ruledOutNotes = otherBuildings
             .map((b) => {
@@ -1010,11 +1462,13 @@ export function solveByDeduction(
               ? explanation
               : (reasons['empty']
                   ? formatEliminationReason(r, c, 'empty', reasons['empty'])
-                  : explanation ?? 'this spot must contain a building');
+                  : explanation ?? 'this spot must hold a building');
 
           if (isBuilding(locked)) {
             finalRuleName = `Only ${formatTileName(locked)} Fits`;
-            finalExplanation = `${xy(r, c)} must be a ${formatTileName(locked)}: ${mustBeBuildingReason}, and it is ${ruledOutNotes}.`;
+            finalExplanation = ruledOutNotes
+              ? `${xy(r, c)} must be a ${formatTileName(locked)}: ${mustBeBuildingReason}, and it is ${ruledOutNotes}.`
+              : `${xy(r, c)} must be a ${formatTileName(locked)}: ${mustBeBuildingReason}.`;
 
             if (!finalSteps) {
               let highlightLine: { axis: 'row' | 'col'; index: number } | undefined = undefined;
@@ -1079,19 +1533,29 @@ export function solveByDeduction(
                 }
               }
 
+              const elimSlides = buildGroupedEliminationSteps(
+                r,
+                c,
+                otherBuildings,
+                reasons,
+                finalRuleName,
+                remainingInTray
+              );
+
+              const alreadyMarkedBuilding = Boolean(playerBuildingMarks?.[r]?.[c]);
+              finalSteps = [];
+
               if (openDisqualifiedInLine.length > 0) {
                 openDisqualifiedInLine.sort((a, b) => (a.r === b.r ? a.c - b.c : a.r - b.r));
                 allOpenInLine.sort((a, b) => (a.r === b.r ? a.c - b.c : a.r - b.r));
                 const linePremise = mustBeBuildingReason.replace(/, and .*/i, '');
 
-                finalSteps = [
-                  {
-                    title: finalRuleName,
-                    message: `${linePremise}.`,
-                    highlightLine,
-                    candidateCells: allOpenInLine
-                  }
-                ];
+                finalSteps.push({
+                  title: finalRuleName,
+                  message: `${linePremise}.`,
+                  highlightLine,
+                  candidateCells: allOpenInLine
+                });
 
                 for (const disc of openDisqualifiedInLine) {
                   const discReasons = cellElimReasons[`${disc.r},${disc.c}`] ?? {};
@@ -1099,11 +1563,12 @@ export function solveByDeduction(
                     disc.r,
                     disc.c,
                     discReasons,
-                    level
+                    level,
+                    remainingInTray
                   );
                   finalSteps.push({
                     title: finalRuleName,
-                    message: `${xy(disc.r, disc.c)} cannot hold a building (${discReasonText}).`,
+                    message: `${xy(disc.r, disc.c)} can't hold a building (${discReasonText}).`,
                     highlightLine,
                     focusCells: [disc],
                     discardedCells: [disc]
@@ -1118,8 +1583,8 @@ export function solveByDeduction(
 
                 const transitionMsg =
                   remainingBuildingSpots.length <= 1
-                    ? `So ${xy(r, c)} is the only remaining open spot in ${lineAxisName} ${lineNum} that can hold a building!`
-                    : `${lineAxisName} ${lineNum} needs ${remainingBuildingSpots.length} building(s) and only ${remainingBuildingSpots.map((s) => xy(s.r, s.c)).join(' and ')} remain, so ${xy(r, c)} must contain a building!`;
+                    ? `${xy(r, c)} is the only remaining spot in ${lineAxisName} ${lineNum} for a building.`
+                    : `${lineAxisName} ${lineNum} needs ${plural(remainingBuildingSpots.length, 'building')}, so ${xy(r, c)} must hold one.`;
 
                 finalSteps.push({
                   title: finalRuleName,
@@ -1136,94 +1601,61 @@ export function solveByDeduction(
                   emptyReasonObj.type === 'CONTRADICTION' &&
                   emptyReasonObj.details
                 ) {
-                  finalSteps = [
+                  finalSteps.push(
                     ...buildContradictionWalkthroughSlides(
                       r,
                       c,
                       'empty',
                       emptyReasonObj.details,
                       finalRuleName
-                    ),
-                    {
-                      title: finalRuleName,
-                      message: `So ${xy(r, c)} must contain a building!`,
-                      focusCells: [{ r, c }],
-                      candidateCells: [{ r, c }],
-                      hypotheticalPlacements: []
-                    }
-                  ];
-                } else {
+                    )
+                  );
+                } else if (!alreadyMarkedBuilding && elimSlides.length > 0) {
+                  // Only show a separate premise slide when there are follow-up elimination steps
                   const premiseMsg =
                     lookaheadEliminatedCells.has(`${r},${c}`) ||
                     mustBeBuildingReason.includes("wouldn't have") ||
                     mustBeBuildingReason.includes('would exceed')
-                      ? `If ${xy(r, c)} were empty, it would lead to a contradiction (${mustBeBuildingReason}), so this spot must contain a building.`
-                      : `${xy(r, c)} must contain a building (${mustBeBuildingReason}).`;
+                      ? `Leaving ${xy(r, c)} empty causes a contradiction (${mustBeBuildingReason}), so it needs a building.`
+                      : `${xy(r, c)} needs a building (${mustBeBuildingReason}).`;
 
-                  finalSteps = [
-                    {
-                      title: finalRuleName,
-                      message: premiseMsg,
-                      highlightLine,
-                      focusCells: [{ r, c }],
-                      candidateCells: [{ r, c }]
-                    }
-                  ];
-                }
-              }
-
-              for (const b of otherBuildings) {
-                const rObj = reasons[b];
-                if (
-                  rObj &&
-                  typeof rObj !== 'string' &&
-                  rObj.type === 'CONTRADICTION' &&
-                  rObj.details
-                ) {
-                  finalSteps.push(
-                    ...buildContradictionWalkthroughSlides(
-                      r,
-                      c,
-                      b,
-                      rObj.details,
-                      `What If ${formatTileName(b)}?`
-                    )
-                  );
-                } else {
-                  const rText = rObj ? formatEliminationReason(r, c, b, rObj) : undefined;
                   finalSteps.push({
                     title: finalRuleName,
-                    message: `${xy(r, c)} cannot be a ${formatTileName(b)}${rText ? ` (${rText})` : ''}.`,
+                    message: premiseMsg,
+                    highlightLine,
                     focusCells: [{ r, c }],
-                    discardedCells: [{ r, c }]
+                    candidateCells: [{ r, c }]
                   });
                 }
               }
 
+              finalSteps.push(...elimSlides);
+
+              const finalMsg =
+                finalSteps.length === 0
+                  ? alreadyMarkedBuilding
+                    ? `Only ${formatTileName(locked)} is left — place a ${formatTileName(locked)} at ${xy(r, c)}.`
+                    : `${xy(r, c)} needs a building (${mustBeBuildingReason}), and only ${formatTileName(locked)} is left!`
+                  : `Place a ${formatTileName(locked)} at ${xy(r, c)}.`;
+
               finalSteps.push({
                 title: finalRuleName,
-                message: `Therefore, ${xy(r, c)} must be a ${formatTileName(locked)}!`,
-                focusCells: [{ r, c }],
+                message: finalMsg,
+                highlightLine: finalSteps.length === 0 ? highlightLine : undefined,
                 targetCell: { r, c },
-                hypotheticalPlacements: []
+                hypotheticalPlacements: targetPreview
               });
             }
           } else {
             finalRuleName = `Must Be Road`;
-            finalExplanation = `${xy(r, c)} cannot be a building or empty (${explanation}), so it must be a Road.`;
+            finalExplanation = `${xy(r, c)} can't be a building or empty (${explanation}), so it must be a Road.`;
             if (!finalSteps) {
               finalSteps = [
                 {
                   title: finalRuleName,
-                  message: explanation,
-                  focusCells: [{ r, c }],
-                  candidateCells: [{ r, c }]
-                },
-                {
-                  title: finalRuleName,
-                  message: `So ${xy(r, c)} must be a Road to connect the town.`,
-                  focusCells: [{ r, c }],
-                  targetCell: { r, c }
+                  message: `${explanation} — place a Road at ${xy(r, c)}.`,
+                  targetCell: { r, c },
+                  hypotheticalPlacements: targetPreview
                 }
               ];
             }
@@ -1235,12 +1667,8 @@ export function solveByDeduction(
             {
               title: finalRuleName,
               message: finalExplanation,
-              candidateCells: [{ r, c }]
-            },
-            {
-              title: finalRuleName,
-              message: `Place a ${formatTileName(locked)} at ${xy(r, c)}.`,
-              targetCell: { r, c }
+              targetCell: { r, c },
+              hypotheticalPlacements: targetPreview
             }
           ];
         }
@@ -1394,7 +1822,8 @@ export function solveByDeduction(
                 axis: 'row',
                 index: r,
                 limit: level.rowClues[r],
-                forcedPartnerType: 'house'
+                forcedPartnerType: 'house',
+                partnerCoords: houseSpots
               };
               recordElimReason(r, c, 'woodcutter', elimReason);
               progress = true;
@@ -1412,7 +1841,8 @@ export function solveByDeduction(
                 axis: 'col',
                 index: c,
                 limit: level.colClues[c],
-                forcedPartnerType: 'house'
+                forcedPartnerType: 'house',
+                partnerCoords: houseSpots
               };
               recordElimReason(r, c, 'woodcutter', elimReason);
               progress = true;
@@ -1499,7 +1929,8 @@ export function solveByDeduction(
                 axis: 'row',
                 index: r,
                 limit: level.rowClues[r],
-                forcedPartnerType: 'farm'
+                forcedPartnerType: 'farm',
+                partnerCoords: partnerSpots
               };
               recordElimReason(r, c, 'house', elimReason);
               progress = true;
@@ -1517,7 +1948,8 @@ export function solveByDeduction(
                 axis: 'col',
                 index: c,
                 limit: level.colClues[c],
-                forcedPartnerType: 'farm'
+                forcedPartnerType: 'farm',
+                partnerCoords: partnerSpots
               };
               recordElimReason(r, c, 'house', elimReason);
               progress = true;
@@ -1559,7 +1991,8 @@ export function solveByDeduction(
                 axis: 'row',
                 index: r,
                 limit: level.rowClues[r],
-                forcedPartnerType: 'house'
+                forcedPartnerType: 'house',
+                partnerCoords: houseSpots
               };
               recordElimReason(r, c, 'farm', elimReason);
               progress = true;
@@ -1577,7 +2010,8 @@ export function solveByDeduction(
                 axis: 'col',
                 index: c,
                 limit: level.colClues[c],
-                forcedPartnerType: 'house'
+                forcedPartnerType: 'house',
+                partnerCoords: houseSpots
               };
               recordElimReason(r, c, 'farm', elimReason);
               progress = true;
@@ -1624,7 +2058,8 @@ export function solveByDeduction(
                   axis: 'row',
                   index: r,
                   limit: level.rowClues[r],
-                  forcedPartnerType: 'windmill'
+                  forcedPartnerType: 'windmill',
+                  partnerCoords: wmSpots
                 };
                 recordElimReason(r, c, 'farm', elimReason);
                 progress = true;
@@ -1642,7 +2077,8 @@ export function solveByDeduction(
                   axis: 'col',
                   index: c,
                   limit: level.colClues[c],
-                  forcedPartnerType: 'windmill'
+                  forcedPartnerType: 'windmill',
+                  partnerCoords: wmSpots
                 };
                 recordElimReason(r, c, 'farm', elimReason);
                 progress = true;
@@ -1684,7 +2120,8 @@ export function solveByDeduction(
                 axis: 'row',
                 index: r,
                 limit: level.rowClues[r],
-                forcedPartnerType: 'farm'
+                forcedPartnerType: 'farm',
+                partnerCoords: farmSpots
               };
               recordElimReason(r, c, 'windmill', elimReason);
               progress = true;
@@ -1702,7 +2139,8 @@ export function solveByDeduction(
                 axis: 'col',
                 index: c,
                 limit: level.colClues[c],
-                forcedPartnerType: 'farm'
+                forcedPartnerType: 'farm',
+                partnerCoords: farmSpots
               };
               recordElimReason(r, c, 'windmill', elimReason);
               progress = true;
@@ -1894,45 +2332,23 @@ export function solveByDeduction(
                 target,
                 'woodcutter'
               );
-              const otherEmpty = ortho.filter(
-                (n) =>
-                  (n.r !== target.r || n.c !== target.c) &&
-                  !isFixedObstacle(level.initialGrid[n.r][n.c]) &&
-                  (!startingGrid || startingGrid[n.r][n.c] === 'empty')
+              const otherEmpty = getExplainableOtherNeighbors(
+                r,
+                c,
+                target,
+                'woodcutter'
               );
-              const customSteps: HintStep[] = [
-                {
-                  title: 'Tree Needs Woodcutter',
-                  message: `Tree needs a Woodcutter: Every Tree must have a Woodcutter next to it.`,
-                  focusCells: [{ r, c }],
-                  candidateCells: [target, ...otherEmpty]
-                }
-              ];
-              for (const n of otherEmpty) {
-                const reasonObj =
-                  cellElimReasons[`${n.r},${n.c}`]?.['woodcutter'] ??
-                  cellElimReasons[`${n.r},${n.c}`]?.['empty'];
-                const reason = reasonObj
-                  ? formatEliminationReason(n.r, n.c, 'woodcutter', reasonObj)
-                  : undefined;
-                customSteps.push({
-                  title: 'Tree Needs Woodcutter',
-                  message: reason
-                    ? `${xy(n.r, n.c)} cannot be a Woodcutter (${reason}).`
-                    : `${xy(n.r, n.c)} cannot be a Woodcutter.`,
-                  focusCells: [{ r, c }],
-                  discardedCells: [n]
-                });
-              }
-              customSteps.push({
-                title: 'Tree Needs Woodcutter',
-                message:
-                  otherEmpty.length > 0
-                    ? `That leaves ${xy(target.r, target.c)} as the only valid spot next to the Tree at ${xy(r, c)}.`
-                    : `${xy(target.r, target.c)} is the only adjacent spot next to the Tree at ${xy(r, c)} for a Woodcutter.`,
-                focusCells: [{ r, c }],
-                targetCell: target
-              });
+              const customSteps = buildPartnerForceSteps(
+                { r, c },
+                target,
+                'woodcutter',
+                'Tree Needs Woodcutter',
+                `The Tree at ${xy(r, c)} needs an adjacent Woodcutter.`,
+                `The Tree at ${xy(r, c)} needs a Woodcutter — ${xy(target.r, target.c)} is its only open neighbor.`,
+                `Place a Woodcutter at ${xy(target.r, target.c)}.`,
+                otherEmpty,
+                cellElimReasons
+              );
 
               recordLockIfNew(
                 target.r,
@@ -1973,6 +2389,7 @@ export function solveByDeduction(
                     index: sharedRow,
                     buildingType: 'woodcutter',
                     spotsLabel,
+                    spotCoords: wcNeighbors,
                     sourceCoord: { r, c },
                     sourceType: 'tree'
                   };
@@ -2002,6 +2419,7 @@ export function solveByDeduction(
                     index: sharedCol,
                     buildingType: 'woodcutter',
                     spotsLabel,
+                    spotCoords: wcNeighbors,
                     sourceCoord: { r, c },
                     sourceType: 'tree'
                   };
@@ -2044,45 +2462,23 @@ export function solveByDeduction(
                 target,
                 'house'
               );
-              const otherEmpty = ortho.filter(
-                (n) =>
-                  (n.r !== target.r || n.c !== target.c) &&
-                  !isFixedObstacle(level.initialGrid[n.r][n.c]) &&
-                  (!startingGrid || startingGrid[n.r][n.c] === 'empty')
+              const otherEmpty = getExplainableOtherNeighbors(
+                r,
+                c,
+                target,
+                'house'
               );
-              const customSteps: HintStep[] = [
-                {
-                  title: `${formatTileName(locked)} Needs House`,
-                  message: `The ${formatTileName(locked)} at ${xy(r, c)} must touch a House.`,
-                  focusCells: [{ r, c }],
-                  candidateCells: [target, ...otherEmpty]
-                }
-              ];
-              for (const n of otherEmpty) {
-                const reasonObj =
-                  cellElimReasons[`${n.r},${n.c}`]?.['house'] ??
-                  cellElimReasons[`${n.r},${n.c}`]?.['empty'];
-                const reason = reasonObj
-                  ? formatEliminationReason(n.r, n.c, 'house', reasonObj)
-                  : undefined;
-                customSteps.push({
-                  title: `${formatTileName(locked)} Needs House`,
-                  message: reason
-                    ? `${xy(n.r, n.c)} cannot be a House (${reason}).`
-                    : `${xy(n.r, n.c)} cannot be a House.`,
-                  focusCells: [{ r, c }],
-                  discardedCells: [n]
-                });
-              }
-              customSteps.push({
-                title: `${formatTileName(locked)} Needs House`,
-                message:
-                  otherEmpty.length > 0
-                    ? `That leaves ${xy(target.r, target.c)} as the only valid spot next to the ${formatTileName(locked)} at ${xy(r, c)}.`
-                    : `${xy(target.r, target.c)} is the only adjacent spot next to the ${formatTileName(locked)} at ${xy(r, c)} for a House.`,
-                focusCells: [{ r, c }],
-                targetCell: target
-              });
+              const customSteps = buildPartnerForceSteps(
+                { r, c },
+                target,
+                'house',
+                `${formatTileName(locked)} Needs House`,
+                `The ${formatTileName(locked)} at ${xy(r, c)} needs an adjacent House.`,
+                `The ${formatTileName(locked)} at ${xy(r, c)} needs a House — ${xy(target.r, target.c)} is its only open neighbor.`,
+                `Place a House at ${xy(target.r, target.c)}.`,
+                otherEmpty,
+                cellElimReasons
+              );
 
               recordLockIfNew(
                 target.r,
@@ -2123,6 +2519,7 @@ export function solveByDeduction(
                     index: sharedRow,
                     buildingType: 'house',
                     spotsLabel,
+                    spotCoords: houseNeighbors,
                     sourceCoord: { r, c },
                     sourceType: locked
                   };
@@ -2152,6 +2549,7 @@ export function solveByDeduction(
                     index: sharedCol,
                     buildingType: 'house',
                     spotsLabel,
+                    spotCoords: houseNeighbors,
                     sourceCoord: { r, c },
                     sourceType: locked
                   };
@@ -2192,45 +2590,23 @@ export function solveByDeduction(
                 target,
                 'farm'
               );
-              const otherEmpty = ortho.filter(
-                (n) =>
-                  (n.r !== target.r || n.c !== target.c) &&
-                  !isFixedObstacle(level.initialGrid[n.r][n.c]) &&
-                  (!startingGrid || startingGrid[n.r][n.c] === 'empty')
+              const otherEmpty = getExplainableOtherNeighbors(
+                r,
+                c,
+                target,
+                'farm'
               );
-              const customSteps: HintStep[] = [
-                {
-                  title: 'Windmill Needs Farm',
-                  message: `The Windmill at ${xy(r, c)} must touch a Farm.`,
-                  focusCells: [{ r, c }],
-                  candidateCells: [target, ...otherEmpty]
-                }
-              ];
-              for (const n of otherEmpty) {
-                const reasonObj =
-                  cellElimReasons[`${n.r},${n.c}`]?.['farm'] ??
-                  cellElimReasons[`${n.r},${n.c}`]?.['empty'];
-                const reason = reasonObj
-                  ? formatEliminationReason(n.r, n.c, 'farm', reasonObj)
-                  : undefined;
-                customSteps.push({
-                  title: 'Windmill Needs Farm',
-                  message: reason
-                    ? `${xy(n.r, n.c)} cannot be a Farm (${reason}).`
-                    : `${xy(n.r, n.c)} cannot be a Farm.`,
-                  focusCells: [{ r, c }],
-                  discardedCells: [n]
-                });
-              }
-              customSteps.push({
-                title: 'Windmill Needs Farm',
-                message:
-                  otherEmpty.length > 0
-                    ? `That leaves ${xy(target.r, target.c)} as the only valid spot next to the Windmill at ${xy(r, c)}.`
-                    : `${xy(target.r, target.c)} is the only adjacent spot next to the Windmill at ${xy(r, c)} for a Farm.`,
-                focusCells: [{ r, c }],
-                targetCell: target
-              });
+              const customSteps = buildPartnerForceSteps(
+                { r, c },
+                target,
+                'farm',
+                'Windmill Needs Farm',
+                `The Windmill at ${xy(r, c)} needs an adjacent Farm.`,
+                `The Windmill at ${xy(r, c)} needs a Farm — ${xy(target.r, target.c)} is its only open neighbor.`,
+                `Place a Farm at ${xy(target.r, target.c)}.`,
+                otherEmpty,
+                cellElimReasons
+              );
 
               recordLockIfNew(
                 target.r,
@@ -2271,6 +2647,7 @@ export function solveByDeduction(
                     index: sharedRow,
                     buildingType: 'farm',
                     spotsLabel,
+                    spotCoords: farmNeighbors,
                     sourceCoord: { r, c },
                     sourceType: 'windmill'
                   };
@@ -2300,6 +2677,7 @@ export function solveByDeduction(
                     index: sharedCol,
                     buildingType: 'farm',
                     spotsLabel,
+                    spotCoords: farmNeighbors,
                     sourceCoord: { r, c },
                     sourceType: 'windmill'
                   };
@@ -2344,45 +2722,23 @@ export function solveByDeduction(
                 target,
                 'windmill'
               );
-              const otherEmpty = ortho.filter(
-                (n) =>
-                  (n.r !== target.r || n.c !== target.c) &&
-                  !isFixedObstacle(level.initialGrid[n.r][n.c]) &&
-                  (!startingGrid || startingGrid[n.r][n.c] === 'empty')
+              const otherEmpty = getExplainableOtherNeighbors(
+                r,
+                c,
+                target,
+                'windmill'
               );
-              const customSteps: HintStep[] = [
-                {
-                  title: 'Farm Needs Windmill',
-                  message: `Each Windmill requires its own Farm, so the Farm at ${xy(r, c)} must touch a Windmill.`,
-                  focusCells: [{ r, c }],
-                  candidateCells: [target, ...otherEmpty]
-                }
-              ];
-              for (const n of otherEmpty) {
-                const reasonObj =
-                  cellElimReasons[`${n.r},${n.c}`]?.['windmill'] ??
-                  cellElimReasons[`${n.r},${n.c}`]?.['empty'];
-                const reason = reasonObj
-                  ? formatEliminationReason(n.r, n.c, 'windmill', reasonObj)
-                  : undefined;
-                customSteps.push({
-                  title: 'Farm Needs Windmill',
-                  message: reason
-                    ? `${xy(n.r, n.c)} cannot be a Windmill (${reason}).`
-                    : `${xy(n.r, n.c)} cannot be a Windmill.`,
-                  focusCells: [{ r, c }],
-                  discardedCells: [n]
-                });
-              }
-              customSteps.push({
-                title: 'Farm Needs Windmill',
-                message:
-                  otherEmpty.length > 0
-                    ? `That leaves ${xy(target.r, target.c)} as the only valid spot next to the Farm at ${xy(r, c)} for its Windmill.`
-                    : `${xy(target.r, target.c)} is the only adjacent spot next to the Farm at ${xy(r, c)} for a Windmill.`,
-                focusCells: [{ r, c }],
-                targetCell: target
-              });
+              const customSteps = buildPartnerForceSteps(
+                { r, c },
+                target,
+                'windmill',
+                'Farm Needs Windmill',
+                `The Farm at ${xy(r, c)} needs an adjacent Windmill.`,
+                `The Farm at ${xy(r, c)} needs a Windmill — ${xy(target.r, target.c)} is its only open neighbor.`,
+                `Place a Windmill at ${xy(target.r, target.c)}.`,
+                otherEmpty,
+                cellElimReasons
+              );
 
               recordLockIfNew(
                 target.r,
@@ -2423,6 +2779,7 @@ export function solveByDeduction(
                     index: sharedRow,
                     buildingType: 'windmill',
                     spotsLabel,
+                    spotCoords: wmNeighbors,
                     sourceCoord: { r, c },
                     sourceType: 'farm'
                   };
@@ -2452,6 +2809,7 @@ export function solveByDeduction(
                     index: sharedCol,
                     buildingType: 'windmill',
                     spotsLabel,
+                    spotCoords: wmNeighbors,
                     sourceCoord: { r, c },
                     sourceType: 'farm'
                   };
@@ -2583,47 +2941,25 @@ export function solveByDeduction(
                 target,
                 'road'
               );
-              const otherEmpty = ortho.filter(
-                (n) =>
-                  (n.r !== target.r || n.c !== target.c) &&
-                  !isFixedObstacle(level.initialGrid[n.r][n.c]) &&
-                  (!startingGrid || startingGrid[n.r][n.c] === 'empty')
+              const otherEmpty = getExplainableOtherNeighbors(
+                r,
+                c,
+                target,
+                'road'
               );
               const connTarget =
                 locked === 'town_hall' ? 'connect to the village' : 'reach the Town Hall';
-              const customSteps: HintStep[] = [
-                {
-                  title: 'Road Entry Point',
-                  message: `The ${formatTileName(locked)} at ${xy(r, c)} needs a Road connection to ${connTarget}.`,
-                  focusCells: [{ r, c }],
-                  candidateCells: [target, ...otherEmpty]
-                }
-              ];
-              for (const n of otherEmpty) {
-                const reasonObj =
-                  cellElimReasons[`${n.r},${n.c}`]?.['road'] ??
-                  cellElimReasons[`${n.r},${n.c}`]?.['empty'];
-                const reason = reasonObj
-                  ? formatEliminationReason(n.r, n.c, 'road', reasonObj)
-                  : undefined;
-                customSteps.push({
-                  title: 'Road Entry Point',
-                  message: reason
-                    ? `${xy(n.r, n.c)} cannot be a Road (${reason}).`
-                    : `${xy(n.r, n.c)} cannot be a Road.`,
-                  focusCells: [{ r, c }],
-                  discardedCells: [n]
-                });
-              }
-              customSteps.push({
-                title: 'Road Entry Point',
-                message:
-                  otherEmpty.length > 0
-                    ? `That leaves ${xy(target.r, target.c)} as the only available Road exit for the ${formatTileName(locked)} at ${xy(r, c)}!`
-                    : `${xy(target.r, target.c)} is the only adjacent spot next to the ${formatTileName(locked)} at ${xy(r, c)} for a Road.`,
-                focusCells: [{ r, c }],
-                targetCell: target
-              });
+              const customSteps = buildPartnerForceSteps(
+                { r, c },
+                target,
+                'road',
+                'Road Entry Point',
+                `The ${formatTileName(locked)} at ${xy(r, c)} needs a Road to ${connTarget}.`,
+                `The ${formatTileName(locked)} at ${xy(r, c)} needs a Road to ${connTarget} — ${xy(target.r, target.c)} is its only exit.`,
+                `Place a Road at ${xy(target.r, target.c)}.`,
+                otherEmpty,
+                cellElimReasons
+              );
 
               recordLockIfNew(
                 target.r,
@@ -2687,83 +3023,29 @@ export function solveByDeduction(
               if (!recordedDisqualifiedCells.has(cellKey)) {
                 recordedDisqualifiedCells.add(cellKey);
                 foundDisqualifiedCell = true;
-                const thReason = cellElimReasons[cellKey]?.['town_hall'];
-                if (
-                  thReason?.type === 'CONTRADICTION' &&
-                  (thReason.contradiction.includes('forcing') || thReason.contradiction.includes('which causes'))
-                ) {
-                  const basicReasons: string[] = [];
-                  if (cellElimReasons[cellKey]?.['woodcutter']) {
-                    basicReasons.push(formatEliminationReason(r, c, 'woodcutter', cellElimReasons[cellKey]!['woodcutter']!));
-                  }
-                  const hReason = cellElimReasons[cellKey]?.['house'];
-                  const fReason = cellElimReasons[cellKey]?.['farm'];
-                  if (hReason?.type === 'LINE_LIMIT_EXCEEDED') {
-                    basicReasons.push(formatEliminationReason(r, c, 'house', hReason));
-                  } else if (fReason?.type === 'LINE_LIMIT_EXCEEDED') {
-                    basicReasons.push(formatEliminationReason(r, c, 'farm', fReason));
-                  } else if (hReason || fReason) {
-                    basicReasons.push('no partner for House/Farm');
-                  }
-                  const basicText = basicReasons.join(', ');
-
-                  const highlightCells: Coord[] = [{ r, c }];
-                  const allMatches = thReason.contradiction.matchAll(/\((\d+),\s*(\d+)\)/g);
-                  for (const m of allMatches) {
-                    const targetCoord = {
-                      r: parseInt(m[2], 10) - 1,
-                      c: parseInt(m[1], 10) - 1
-                    };
-                    if (!highlightCells.some((h) => h.r === targetCoord.r && h.c === targetCoord.c)) {
-                      highlightCells.push(targetCoord);
-                    }
-                  }
-
-                  steps.push({
+                const reasons = cellElimReasons[cellKey] ?? {};
+                const points = getDetailedCellDisqualificationPoints(
+                  r,
+                  c,
+                  reasons,
+                  level,
+                  remainingInTray
+                );
+                steps.push({
+                  r,
+                  c,
+                  action: 'mark_empty',
+                  ruleName: 'Cannot Hold Building',
+                  explanation: `No building can fit at ${xy(r, c)} (${points.join('; ')}), so mark it as clear ground.`,
+                  steps: buildCannotHoldBuildingWalkthroughSteps(
                     r,
                     c,
-                    action: 'mark_empty',
-                    ruleName: 'Cannot Hold Building',
-                    explanation: `${xy(r, c)} cannot hold a building. Mark ${xy(r, c)} as clear ground.`,
-                    steps: [
-                      {
-                        title: 'Cannot Hold Building',
-                        message: `${xy(r, c)} cannot hold a Woodcutter, Farm, or House: ${basicText}.`,
-                        focusCells: [{ r, c }],
-                        discardedCells: [{ r, c }]
-                      },
-                      {
-                        title: 'Cannot Hold Building',
-                        message: `Town Hall at ${xy(r, c)} would ${thReason.contradiction}.`,
-                        focusCells: [{ r, c }],
-                        candidateCells: highlightCells
-                      },
-                      {
-                        title: 'Cannot Hold Building',
-                        message: `Since no building type can fit at ${xy(r, c)}, mark it as clear ground.`,
-                        focusCells: [{ r, c }],
-                        targetCell: { r, c }
-                      }
-                    ]
-                  });
-                } else {
-                  const reasons = cellElimReasons[cellKey] ?? {};
-                  const points = getDetailedCellDisqualificationPoints(r, c, reasons, level);
-                  steps.push({
-                    r,
-                    c,
-                    action: 'mark_empty',
-                    ruleName: 'Cannot Hold Building',
-                    explanation: `No village buildings can be placed at ${xy(r, c)} (${points.join('; ')}), so this space must be marked as clear ground.`,
-                    steps: buildCannotHoldBuildingWalkthroughSteps(
-                      r,
-                      c,
-                      reasons,
-                      level,
-                      'Cannot Hold Building'
-                    )
-                  });
-                }
+                    reasons,
+                    level,
+                    'Cannot Hold Building',
+                    remainingInTray
+                  )
+                });
                 progress = true;
                 break;
               }
@@ -2808,26 +3090,23 @@ export function solveByDeduction(
                 if (!recordedMarkedBuildingCells.has(cellKey)) {
                   recordedMarkedBuildingCells.add(cellKey);
                   const ruleName = 'Row Needs Building';
+                  const msg = `${needText}, and ${spotText} — mark ${xy(r, c)} as a Building.`;
                   steps.push({
                     r,
                     c,
                     action: 'mark_building',
                     ruleName,
-                    explanation: `${needText}, and ${spotText}. Mark ${xy(r, c)} as a Building.`,
+                    explanation: msg,
                     steps: [
                       {
                         title: ruleName,
-                        message: `${needText}, and ${spotText}.`,
+                        message: msg,
                         highlightLine: { axis: 'row', index: r },
-                        focusCells: [{ r, c }],
-                        candidateCells: openCandidates.map((cc) => ({ r, c: cc }))
-                      },
-                      {
-                        title: ruleName,
-                        message: `${xy(r, c)} must contain a building! Mark it as a Building foundation.`,
-                        highlightLine: { axis: 'row', index: r },
-                        focusCells: [{ r, c }],
-                        targetCell: { r, c }
+                        candidateCells: openCandidates.map((cc) => ({ r, c: cc })),
+                        targetCell: { r, c },
+                        hypotheticalPlacements: [
+                          { r, c, tileType: 'building', style: 'target' }
+                        ]
                       }
                     ]
                   });
@@ -2885,83 +3164,29 @@ export function solveByDeduction(
               if (!recordedDisqualifiedCells.has(cellKey)) {
                 recordedDisqualifiedCells.add(cellKey);
                 foundDisqualifiedCell = true;
-                const thReason = cellElimReasons[cellKey]?.['town_hall'];
-                if (
-                  thReason?.type === 'CONTRADICTION' &&
-                  (thReason.contradiction.includes('forcing') || thReason.contradiction.includes('which causes'))
-                ) {
-                  const basicReasons: string[] = [];
-                  if (cellElimReasons[cellKey]?.['woodcutter']) {
-                    basicReasons.push(formatEliminationReason(r, c, 'woodcutter', cellElimReasons[cellKey]!['woodcutter']!));
-                  }
-                  const hReason = cellElimReasons[cellKey]?.['house'];
-                  const fReason = cellElimReasons[cellKey]?.['farm'];
-                  if (hReason?.type === 'LINE_LIMIT_EXCEEDED') {
-                    basicReasons.push(formatEliminationReason(r, c, 'house', hReason));
-                  } else if (fReason?.type === 'LINE_LIMIT_EXCEEDED') {
-                    basicReasons.push(formatEliminationReason(r, c, 'farm', fReason));
-                  } else if (hReason || fReason) {
-                    basicReasons.push('no partner for House/Farm');
-                  }
-                  const basicText = basicReasons.join(', ');
-
-                  const highlightCells: Coord[] = [{ r, c }];
-                  const allMatches = thReason.contradiction.matchAll(/\((\d+),\s*(\d+)\)/g);
-                  for (const m of allMatches) {
-                    const targetCoord = {
-                      r: parseInt(m[2], 10) - 1,
-                      c: parseInt(m[1], 10) - 1
-                    };
-                    if (!highlightCells.some((h) => h.r === targetCoord.r && h.c === targetCoord.c)) {
-                      highlightCells.push(targetCoord);
-                    }
-                  }
-
-                  steps.push({
+                const reasons = cellElimReasons[cellKey] ?? {};
+                const points = getDetailedCellDisqualificationPoints(
+                  r,
+                  c,
+                  reasons,
+                  level,
+                  remainingInTray
+                );
+                steps.push({
+                  r,
+                  c,
+                  action: 'mark_empty',
+                  ruleName: 'Cannot Hold Building',
+                  explanation: `No building can fit at ${xy(r, c)} (${points.join('; ')}), so mark it as clear ground.`,
+                  steps: buildCannotHoldBuildingWalkthroughSteps(
                     r,
                     c,
-                    action: 'mark_empty',
-                    ruleName: 'Cannot Hold Building',
-                    explanation: `${xy(r, c)} cannot hold a building. Mark ${xy(r, c)} as clear ground.`,
-                    steps: [
-                      {
-                        title: 'Cannot Hold Building',
-                        message: `${xy(r, c)} cannot hold a Woodcutter, Farm, or House: ${basicText}.`,
-                        focusCells: [{ r, c }],
-                        discardedCells: [{ r, c }]
-                      },
-                      {
-                        title: 'Cannot Hold Building',
-                        message: `Town Hall at ${xy(r, c)} would ${thReason.contradiction}.`,
-                        focusCells: [{ r, c }],
-                        candidateCells: highlightCells
-                      },
-                      {
-                        title: 'Cannot Hold Building',
-                        message: `Since no building type can fit at ${xy(r, c)}, mark it as clear ground.`,
-                        focusCells: [{ r, c }],
-                        targetCell: { r, c }
-                      }
-                    ]
-                  });
-                } else {
-                  const reasons = cellElimReasons[cellKey] ?? {};
-                  const points = getDetailedCellDisqualificationPoints(r, c, reasons, level);
-                  steps.push({
-                    r,
-                    c,
-                    action: 'mark_empty',
-                    ruleName: 'Cannot Hold Building',
-                    explanation: `No village buildings can be placed at ${xy(r, c)} (${points.join('; ')}), so this space must be marked as clear ground.`,
-                    steps: buildCannotHoldBuildingWalkthroughSteps(
-                      r,
-                      c,
-                      reasons,
-                      level,
-                      'Cannot Hold Building'
-                    )
-                  });
-                }
+                    reasons,
+                    level,
+                    'Cannot Hold Building',
+                    remainingInTray
+                  )
+                });
                 progress = true;
                 break;
               }
@@ -3006,26 +3231,23 @@ export function solveByDeduction(
                 if (!recordedMarkedBuildingCells.has(cellKey)) {
                   recordedMarkedBuildingCells.add(cellKey);
                   const ruleName = 'Column Needs Building';
+                  const msg = `${needText}, and ${spotText} — mark ${xy(r, c)} as a Building.`;
                   steps.push({
                     r,
                     c,
                     action: 'mark_building',
                     ruleName,
-                    explanation: `${needText}, and ${spotText}. Mark ${xy(r, c)} as a Building.`,
+                    explanation: msg,
                     steps: [
                       {
                         title: ruleName,
-                        message: `${needText}, and ${spotText}.`,
+                        message: msg,
                         highlightLine: { axis: 'col', index: c },
-                        focusCells: [{ r, c }],
-                        candidateCells: openCandidates.map((rr) => ({ r: rr, c }))
-                      },
-                      {
-                        title: ruleName,
-                        message: `${xy(r, c)} must contain a building! Mark it as a Building foundation.`,
-                        highlightLine: { axis: 'col', index: c },
-                        focusCells: [{ r, c }],
-                        targetCell: { r, c }
+                        candidateCells: openCandidates.map((rr) => ({ r: rr, c })),
+                        targetCell: { r, c },
+                        hypotheticalPlacements: [
+                          { r, c, tileType: 'building', style: 'target' }
+                        ]
                       }
                     ]
                   });
@@ -3127,7 +3349,8 @@ export function solveByDeduction(
               domains[r][c].delete(bType);
               const elimReason: EliminationReason = {
                 type: 'TOO_FAR_FROM_TOWN_HALL',
-                maxRoads
+                maxRoads,
+                townHallCoord: thCandidates.length === 1 ? thCandidates[0] : undefined
               };
               recordElimReason(r, c, bType, elimReason);
               progress = true;
@@ -3216,25 +3439,17 @@ export function solveByDeduction(
               );
               const customSteps: HintStep[] = [
                 {
-                  title: 'Road Connection Required',
-                  message: `The ${formatTileName(src.type)} at ${xy(src.r, src.c)} needs a Road connection to reach the Town Hall.`,
-                  focusCells: [{ r: src.r, c: src.c }],
-                  candidateCells: [cand, ...otherNeighbors]
-                },
-                {
                   title: 'Required Road Path',
                   message:
                     otherNeighbors.length > 0
-                      ? `Any other path out of this corner is blocked or leads to a dead end. Every valid path to the Town Hall must pass through ${xy(cand.r, cand.c)}.`
-                      : `Every valid path connecting to the Town Hall must pass through ${xy(cand.r, cand.c)}.`,
-                  focusCells: [{ r: src.r, c: src.c }, cand],
-                  discardedCells: otherNeighbors
-                },
-                {
-                  title: 'Place Road',
-                  message: `Place a Road at ${xy(cand.r, cand.c)} to maintain connection to the rest of the village.`,
+                      ? `Every valid Road path from the ${formatTileName(src.type)} at ${xy(src.r, src.c)} to the Town Hall must pass through ${xy(cand.r, cand.c)}.`
+                      : `The ${formatTileName(src.type)} at ${xy(src.r, src.c)} must connect to the Town Hall through ${xy(cand.r, cand.c)}.`,
                   focusCells: [{ r: src.r, c: src.c }],
-                  targetCell: cand
+                  discardedCells: otherNeighbors.length > 0 ? otherNeighbors : undefined,
+                  targetCell: cand,
+                  hypotheticalPlacements: [
+                    { r: cand.r, c: cand.c, tileType: 'road', style: 'target' }
+                  ]
                 }
               ];
 
@@ -3361,9 +3576,15 @@ export function solveByDeduction(
             if (!canBeAnyBuilding(domains[r][c])) {
               recordedDisqualifiedCells.add(cellKey);
               const reasons = cellElimReasons[cellKey] ?? {};
-              const points = getDetailedCellDisqualificationPoints(r, c, reasons, level);
+              const points = getDetailedCellDisqualificationPoints(
+                r,
+                c,
+                reasons,
+                level,
+                remainingInTray
+              );
               const ruleName = 'No Buildings Fit';
-              const explanation = `No village buildings can be placed at ${xy(r, c)} (${points.join('; ')}), so this space must be marked as clear ground (Grass).`;
+              const explanation = `No building can fit at ${xy(r, c)} (${points.join('; ')}), so mark it as clear ground.`;
 
               steps.push({
                 r,
@@ -3376,7 +3597,8 @@ export function solveByDeduction(
                   c,
                   reasons,
                   level,
-                  ruleName
+                  ruleName,
+                  remainingInTray
                 )
               });
               progress = true;
@@ -3449,27 +3671,23 @@ export function solveByDeduction(
                     ),
                     {
                       title: ruleName,
-                      message: `Removing the temporary "what-if" preview: ${xy(r, c)} must contain a building! Mark it as a Building foundation.`,
+                      message: `So ${xy(r, c)} must hold a building — mark it as a Building.`,
                       highlightLine: axis,
-                      focusCells: [{ r, c }],
                       targetCell: { r, c },
-                      hypotheticalPlacements: []
+                      hypotheticalPlacements: [
+                        { r, c, tileType: 'building', style: 'target' }
+                      ]
                     }
                   ]
                 : [
                     {
                       title: ruleName,
-                      message: `${emptyReason}.`,
+                      message: `${emptyReason} — mark ${xy(r, c)} as a Building.`,
                       highlightLine: axis,
-                      focusCells: [{ r, c }],
-                      candidateCells: [{ r, c }]
-                    },
-                    {
-                      title: ruleName,
-                      message: `${xy(r, c)} must contain a building! Mark it as a Building foundation.`,
-                      highlightLine: axis,
-                      focusCells: [{ r, c }],
-                      targetCell: { r, c }
+                      targetCell: { r, c },
+                      hypotheticalPlacements: [
+                        { r, c, tileType: 'building', style: 'target' }
+                      ]
                     }
                   ];
 
@@ -3592,10 +3810,18 @@ function findSpecificAssignmentContradiction(
     conflictCol?: number
   ): ContradictionWaveStep[] => {
     if (waveSteps.length === 0) return [];
-    const relevant = waveSteps.filter(
+    // Prioritize steps directly affecting the contradicting row/column so irrelevant
+    // side-effects (like another line filling up) don't crowd out the real cause.
+    const directConflictSteps = waveSteps.filter(
       (s) =>
         (conflictRow !== undefined && s.affectedRows.includes(conflictRow)) ||
-        (conflictCol !== undefined && s.affectedCols.includes(conflictCol)) ||
+        (conflictCol !== undefined && s.affectedCols.includes(conflictCol))
+    );
+    if (directConflictSteps.length > 0) {
+      return directConflictSteps.slice(0, 3);
+    }
+    const relevant = waveSteps.filter(
+      (s) =>
         s.affectedRows.includes(testR) ||
         s.affectedCols.includes(testC)
     );
@@ -3613,11 +3839,15 @@ function findSpecificAssignmentContradiction(
     const conflictRow =
       contradictionLine?.axis === 'row'
         ? contradictionLine.index
-        : contradictionCells?.[0]?.r;
+        : contradictionLine
+          ? undefined
+          : contradictionCells?.[0]?.r;
     const conflictCol =
       contradictionLine?.axis === 'col'
         ? contradictionLine.index
-        : contradictionCells?.[0]?.c;
+        : contradictionLine
+          ? undefined
+          : contradictionCells?.[0]?.c;
     const walkthroughSteps = selectWalkthroughSteps(conflictRow, conflictCol);
     return {
       summary,
@@ -3696,16 +3926,27 @@ function findSpecificAssignmentContradiction(
         return makeDetails(
           wave,
           summary,
-          `Contradiction! Row ${r + 1} would end up with ${minB} buildings (${mustCoords.map((p) => xy(p.r, p.c)).join(', ')}), exceeding Row ${r + 1}'s limit of ${level.rowClues[r]} building(s).`,
+          `Row ${r + 1} would have ${plural(minB, 'building')}, exceeding its limit of ${level.rowClues[r]}.`,
           mustCoords,
           { axis: 'row', index: r }
         );
       }
       if (maxB < level.rowClues[r]) {
+        let alreadyPlacedInRow = 0;
+        for (let cc = 0; cc < size; cc++) {
+          const lockedBase = getLockedTile(baseDomains[r][cc]);
+          if (lockedBase && isBuilding(lockedBase)) alreadyPlacedInRow++;
+        }
+        const remNeeded = level.rowClues[r] - alreadyPlacedInRow;
+        const remSpots = Math.max(0, maxB - alreadyPlacedInRow);
+        const msg =
+          alreadyPlacedInRow > 0
+            ? `Row ${r + 1} still needs ${plural(remNeeded, 'more building')}, but only ${plural(remSpots, 'spot')} would be left.`
+            : `Row ${r + 1} needs ${plural(level.rowClues[r], 'building')}, but only ${plural(maxB, 'spot')} would be left.`;
         return makeDetails(
           wave,
-          `Row ${r + 1} wouldn't have enough valid spots left for its ${level.rowClues[r]} required building(s)`,
-          `Contradiction! Row ${r + 1} needs ${level.rowClues[r]} building(s), but would only have ${maxB} valid spot(s) left.`,
+          `Row ${r + 1} wouldn't have enough valid spots left for ${plural(level.rowClues[r], 'building')}`,
+          msg,
           [{ r: testR, c: testC }],
           { axis: 'row', index: r }
         );
@@ -3726,7 +3967,10 @@ function findSpecificAssignmentContradiction(
         }
         if (isRowCausal && clearedInRow.length > 0) {
           addWaveStep(`row-full-${r}`, {
-            message: `That fills Row ${r + 1}'s limit of ${level.rowClues[r]} building(s), forcing ${clearedInRow.map((p) => xy(p.r, p.c)).join(' and ')} to be clear ground (Grass).`,
+            message:
+              clearedInRow.length === 1
+                ? `That fills Row ${r + 1} (limit ${level.rowClues[r]}), clearing ${xy(clearedInRow[0].r, clearedInRow[0].c)}.`
+                : `That fills Row ${r + 1} (limit ${level.rowClues[r]}), clearing the rest of Row ${r + 1}.`,
             placements: clearedInRow.map((p) => ({
               r: p.r,
               c: p.c,
@@ -3755,7 +3999,7 @@ function findSpecificAssignmentContradiction(
         }
         if (isRowCausal && forcedInRow.length > 0) {
           addWaveStep(`row-force-${r}`, {
-            message: `Then Row ${r + 1} needs ${level.rowClues[r]} building(s), forcing ${forcedInRow.map((p) => xy(p.r, p.c)).join(' and ')} to hold a building.`,
+            message: `Row ${r + 1} needs ${plural(level.rowClues[r], 'building')}, forcing ${joinNames(forcedInRow.map((p) => xy(p.r, p.c)), 'and')} to hold a building.`,
             placements: forcedInRow.map((p) => ({
               r: p.r,
               c: p.c,
@@ -3816,16 +4060,27 @@ function findSpecificAssignmentContradiction(
         return makeDetails(
           wave,
           summary,
-          `Contradiction! Column ${c + 1} would end up with ${minB} buildings (${mustCoords.map((p) => xy(p.r, p.c)).join(', ')}), exceeding Column ${c + 1}'s limit of ${level.colClues[c]} building(s).`,
+          `Column ${c + 1} would have ${plural(minB, 'building')}, exceeding its limit of ${level.colClues[c]}.`,
           mustCoords,
           { axis: 'col', index: c }
         );
       }
       if (maxB < level.colClues[c]) {
+        let alreadyPlacedInCol = 0;
+        for (let rr = 0; rr < size; rr++) {
+          const lockedBase = getLockedTile(baseDomains[rr][c]);
+          if (lockedBase && isBuilding(lockedBase)) alreadyPlacedInCol++;
+        }
+        const remNeeded = level.colClues[c] - alreadyPlacedInCol;
+        const remSpots = Math.max(0, maxB - alreadyPlacedInCol);
+        const msg =
+          alreadyPlacedInCol > 0
+            ? `Column ${c + 1} still needs ${plural(remNeeded, 'more building')}, but only ${plural(remSpots, 'spot')} would be left.`
+            : `Column ${c + 1} needs ${plural(level.colClues[c], 'building')}, but only ${plural(maxB, 'spot')} would be left.`;
         return makeDetails(
           wave,
-          `Column ${c + 1} wouldn't have enough valid spots left for its ${level.colClues[c]} required building(s)`,
-          `Contradiction! Column ${c + 1} needs ${level.colClues[c]} building(s), but would only have ${maxB} valid spot(s) left.`,
+          `Column ${c + 1} wouldn't have enough valid spots left for ${plural(level.colClues[c], 'building')}`,
+          msg,
           [{ r: testR, c: testC }],
           { axis: 'col', index: c }
         );
@@ -3846,7 +4101,10 @@ function findSpecificAssignmentContradiction(
         }
         if (isColCausal && clearedInCol.length > 0) {
           addWaveStep(`col-full-${c}`, {
-            message: `That fills Column ${c + 1}'s limit of ${level.colClues[c]} building(s), forcing ${clearedInCol.map((p) => xy(p.r, p.c)).join(' and ')} to be clear ground (Grass).`,
+            message:
+              clearedInCol.length === 1
+                ? `That fills Column ${c + 1} (limit ${level.colClues[c]}), clearing ${xy(clearedInCol[0].r, clearedInCol[0].c)}.`
+                : `That fills Column ${c + 1} (limit ${level.colClues[c]}), clearing the rest of Column ${c + 1}.`,
             placements: clearedInCol.map((p) => ({
               r: p.r,
               c: p.c,
@@ -3875,7 +4133,7 @@ function findSpecificAssignmentContradiction(
         }
         if (isColCausal && forcedInCol.length > 0) {
           addWaveStep(`col-force-${c}`, {
-            message: `Then Column ${c + 1} needs ${level.colClues[c]} building(s), forcing ${forcedInCol.map((p) => xy(p.r, p.c)).join(' and ')} to hold a building.`,
+            message: `Column ${c + 1} needs ${plural(level.colClues[c], 'building')}, forcing ${joinNames(forcedInCol.map((p) => xy(p.r, p.c)), 'and')} to hold a building.`,
             placements: forcedInCol.map((p) => ({
               r: p.r,
               c: p.c,
@@ -3904,6 +4162,8 @@ function findSpecificAssignmentContradiction(
         }
         const ortho = getOrthoNeighbors(size, r, c);
         const surr8 = getSurrounding8Neighbors(size, r, c);
+        const hadBuildingBeforeAdj = canBeAnyBuilding(dom);
+        let lastPrunedBuilding: BuildingType | null = null;
 
         if (
           dom.has('woodcutter') &&
@@ -3911,6 +4171,7 @@ function findSpecificAssignmentContradiction(
             !ortho.some((n) => domains[n.r][n.c].has('house')))
         ) {
           dom.delete('woodcutter');
+          lastPrunedBuilding = 'woodcutter';
           changed = true;
         }
         if (
@@ -3922,6 +4183,7 @@ function findSpecificAssignmentContradiction(
           )
         ) {
           dom.delete('house');
+          lastPrunedBuilding = 'house';
           changed = true;
         }
         if (
@@ -3931,6 +4193,7 @@ function findSpecificAssignmentContradiction(
               !ortho.some((n) => domains[n.r][n.c].has('windmill'))))
         ) {
           dom.delete('farm');
+          lastPrunedBuilding = 'farm';
           changed = true;
         }
         if (
@@ -3938,6 +4201,7 @@ function findSpecificAssignmentContradiction(
           !ortho.some((n) => domains[n.r][n.c].has('farm'))
         ) {
           dom.delete('windmill');
+          lastPrunedBuilding = 'windmill';
           changed = true;
         }
         if (
@@ -3950,7 +4214,34 @@ function findSpecificAssignmentContradiction(
           )
         ) {
           dom.delete('town_hall');
+          lastPrunedBuilding = 'town_hall';
           changed = true;
+        }
+
+        if (
+          hadBuildingBeforeAdj &&
+          !canBeAnyBuilding(dom) &&
+          lastPrunedBuilding &&
+          surr8.some((n) => causalCells.has(`${n.r},${n.c}`))
+        ) {
+          markCellCausal(r, c);
+          const adjReasonMsg =
+            lastPrunedBuilding === 'windmill'
+              ? `Without an adjacent Farm, ${xy(r, c)} can't be a Windmill either — leaving no valid building there.`
+              : lastPrunedBuilding === 'farm'
+                ? `Without a valid adjacent partner, ${xy(r, c)} can't be a Farm — leaving no valid building there.`
+                : lastPrunedBuilding === 'house'
+                  ? `Without an adjacent Woodcutter or Farm, ${xy(r, c)} can't be a House — leaving no valid building there.`
+                  : lastPrunedBuilding === 'woodcutter'
+                    ? `Without an adjacent House, ${xy(r, c)} can't be a Woodcutter — leaving no valid building there.`
+                    : `With its perimeter blocked, ${xy(r, c)} can't be a Town Hall — leaving no valid building there.`;
+          addWaveStep(`adj-clear-${r},${c}`, {
+            message: adjReasonMsg,
+            placements: [{ r, c, tileType: 'empty' }],
+            focusCells: [{ r, c }],
+            affectedRows: [r],
+            affectedCols: [c]
+          });
         }
 
         const locked = getLockedTile(dom);
@@ -4091,17 +4382,59 @@ function findSpecificAssignmentContradiction(
 
         if (locked && isBuilding(locked)) {
           const isLockCausal = causalCells.has(`${r},${c}`);
+          const clearedInRowBySame: Coord[] = [];
           for (let cc = 0; cc < size; cc++) {
-            if (cc !== c && domains[r][cc].delete(locked)) {
-              changed = true;
-              if (isLockCausal) markCellCausal(r, cc);
+            if (cc !== c) {
+              const hadBuilding = canBeAnyBuilding(domains[r][cc]);
+              if (domains[r][cc].delete(locked)) {
+                changed = true;
+                if (isLockCausal) markCellCausal(r, cc);
+                if (hadBuilding && !canBeAnyBuilding(domains[r][cc])) {
+                  clearedInRowBySame.push({ r, c: cc });
+                }
+              }
             }
           }
+          if (isLockCausal && clearedInRowBySame.length > 0) {
+            addWaveStep(`one-per-row-${locked}-${r}`, {
+              message: `With a ${formatTileName(locked)} at ${xy(r, c)}, ${joinNames(clearedInRowBySame.map((p) => xy(p.r, p.c)), 'and')} can't be a ${formatTileName(locked)} either — leaving no valid building there.`,
+              placements: clearedInRowBySame.map((p) => ({
+                r: p.r,
+                c: p.c,
+                tileType: 'empty'
+              })),
+              focusCells: [{ r, c }, ...clearedInRowBySame],
+              highlightLine: { axis: 'row', index: r },
+              affectedRows: [r],
+              affectedCols: clearedInRowBySame.map((p) => p.c)
+            });
+          }
+          const clearedInColBySame: Coord[] = [];
           for (let rr = 0; rr < size; rr++) {
-            if (rr !== r && domains[rr][c].delete(locked)) {
-              changed = true;
-              if (isLockCausal) markCellCausal(rr, c);
+            if (rr !== r) {
+              const hadBuilding = canBeAnyBuilding(domains[rr][c]);
+              if (domains[rr][c].delete(locked)) {
+                changed = true;
+                if (isLockCausal) markCellCausal(rr, c);
+                if (hadBuilding && !canBeAnyBuilding(domains[rr][c])) {
+                  clearedInColBySame.push({ r: rr, c });
+                }
+              }
             }
+          }
+          if (isLockCausal && clearedInColBySame.length > 0) {
+            addWaveStep(`one-per-col-${locked}-${c}`, {
+              message: `With a ${formatTileName(locked)} at ${xy(r, c)}, ${joinNames(clearedInColBySame.map((p) => xy(p.r, p.c)), 'and')} can't be a ${formatTileName(locked)} either — leaving no valid building there.`,
+              placements: clearedInColBySame.map((p) => ({
+                r: p.r,
+                c: p.c,
+                tileType: 'empty'
+              })),
+              focusCells: [{ r, c }, ...clearedInColBySame],
+              highlightLine: { axis: 'col', index: c },
+              affectedRows: clearedInColBySame.map((p) => p.r),
+              affectedCols: [c]
+            });
           }
           const clearedPerim: Coord[] = [];
           for (const n of surr8) {
@@ -4168,15 +4501,32 @@ function findSpecificAssignmentContradiction(
         );
       }
       if (minCount === target) {
+        const clearedByInv: Coord[] = [];
         for (let r = 0; r < size; r++) {
           for (let c = 0; c < size; c++) {
-            if (
-              getLockedTile(domains[r][c]) !== pType &&
-              domains[r][c].delete(pType)
-            ) {
-              changed = true;
+            if (getLockedTile(domains[r][c]) !== pType) {
+              const hadBuilding = canBeAnyBuilding(domains[r][c]);
+              if (domains[r][c].delete(pType)) {
+                changed = true;
+                if (isBuilding(pType) && hadBuilding && !canBeAnyBuilding(domains[r][c])) {
+                  clearedByInv.push({ r, c });
+                }
+              }
             }
           }
+        }
+        if (isBuilding(pType) && clearedByInv.length > 0) {
+          addWaveStep(`inv-exhausted-${pType}`, {
+            message: `That uses the last ${formatTileName(pType)}, leaving no valid building for ${joinNames(clearedByInv.map((p) => xy(p.r, p.c)), 'and')}.`,
+            placements: clearedByInv.map((p) => ({
+              r: p.r,
+              c: p.c,
+              tileType: 'empty'
+            })),
+            focusCells: clearedByInv,
+            affectedRows: Array.from(new Set(clearedByInv.map((p) => p.r))),
+            affectedCols: Array.from(new Set(clearedByInv.map((p) => p.c)))
+          });
         }
       }
       if (maxCount === target && target > 0) {
@@ -4486,14 +4836,11 @@ export function getNextHint(
   // 0. Check for any satisfied Row or Column clues that still have un-marked sand squares
   for (let r = 0; r < size; r++) {
     let placedInRow = 0;
-    const placedDesc: string[] = [];
+    const placedCoords: Coord[] = [];
     for (let c = 0; c < size; c++) {
-      if (isBuilding(playerGrid[r][c])) {
+      if (isBuilding(playerGrid[r][c]) || (playerBuildingMarks && playerBuildingMarks[r][c])) {
         placedInRow++;
-        placedDesc.push(`${formatTileName(playerGrid[r][c])} at ${xy(r, c)}`);
-      } else if (playerBuildingMarks && playerBuildingMarks[r][c]) {
-        placedInRow++;
-        placedDesc.push(`Building at ${xy(r, c)}`);
+        placedCoords.push({ r, c });
       }
     }
     const quota = level.rowClues[r];
@@ -4511,31 +4858,23 @@ export function getNextHint(
       }
       if (unmarkedInRow.length > 0) {
         const title = 'Row Clue Complete';
-        const msg1 =
+        const msg =
           quota === 0
-            ? `Row ${r + 1} has a clue of 0, so no buildings can be placed here.`
-            : `Row ${r + 1} already has all ${quota} of its required building(s) placed (${placedDesc.join(', ')}).`;
-        const msg2 = `Tap the Row ${r + 1} badge (or click Apply) to mark the remaining ${unmarkedInRow.length} spot(s) as clear ground.`;
+            ? `Row ${r + 1} needs 0 buildings — tap the Row ${r + 1} clue (or Apply) to clear it.`
+            : `Row ${r + 1} already has ${quota === 1 ? 'its 1 building' : `all ${quota} buildings`} — tap the Row ${r + 1} clue (or Apply) to clear the rest.`;
         return {
           r: unmarkedInRow[0].r,
           c: unmarkedInRow[0].c,
           action: 'mark_empty',
           lineAction: { axis: 'row', index: r },
           ruleName: title,
-          explanation: `${msg1} ${msg2}`,
+          explanation: msg,
           steps: [
             {
               title,
-              message: msg1,
+              message: msg,
               highlightLine: { axis: 'row', index: r },
-              focusCells: unmarkedInRow,
-              candidateCells: unmarkedInRow
-            },
-            {
-              title,
-              message: msg2,
-              highlightLine: { axis: 'row', index: r },
-              focusCells: unmarkedInRow,
+              focusCells: placedCoords.length > 0 ? placedCoords : undefined,
               targetCell: unmarkedInRow[0],
               candidateCells: unmarkedInRow
             }
@@ -4547,14 +4886,11 @@ export function getNextHint(
 
   for (let c = 0; c < size; c++) {
     let placedInCol = 0;
-    const placedDesc: string[] = [];
+    const placedCoords: Coord[] = [];
     for (let r = 0; r < size; r++) {
-      if (isBuilding(playerGrid[r][c])) {
+      if (isBuilding(playerGrid[r][c]) || (playerBuildingMarks && playerBuildingMarks[r][c])) {
         placedInCol++;
-        placedDesc.push(`${formatTileName(playerGrid[r][c])} at ${xy(r, c)}`);
-      } else if (playerBuildingMarks && playerBuildingMarks[r][c]) {
-        placedInCol++;
-        placedDesc.push(`Building at ${xy(r, c)}`);
+        placedCoords.push({ r, c });
       }
     }
     const quota = level.colClues[c];
@@ -4572,31 +4908,23 @@ export function getNextHint(
       }
       if (unmarkedInCol.length > 0) {
         const title = 'Column Clue Complete';
-        const msg1 =
+        const msg =
           quota === 0
-            ? `Column ${c + 1} has a clue of 0, so no buildings can be placed here.`
-            : `Column ${c + 1} already has all ${quota} of its required building(s) placed (${placedDesc.join(', ')}).`;
-        const msg2 = `Tap the Column ${c + 1} badge (or click Apply) to mark the remaining ${unmarkedInCol.length} spot(s) as clear ground.`;
+            ? `Column ${c + 1} needs 0 buildings — tap the Column ${c + 1} clue (or Apply) to clear it.`
+            : `Column ${c + 1} already has ${quota === 1 ? 'its 1 building' : `all ${quota} buildings`} — tap the Column ${c + 1} clue (or Apply) to clear the rest.`;
         return {
           r: unmarkedInCol[0].r,
           c: unmarkedInCol[0].c,
           action: 'mark_empty',
           lineAction: { axis: 'col', index: c },
           ruleName: title,
-          explanation: `${msg1} ${msg2}`,
+          explanation: msg,
           steps: [
             {
               title,
-              message: msg1,
+              message: msg,
               highlightLine: { axis: 'col', index: c },
-              focusCells: unmarkedInCol,
-              candidateCells: unmarkedInCol
-            },
-            {
-              title,
-              message: msg2,
-              highlightLine: { axis: 'col', index: c },
-              focusCells: unmarkedInCol,
+              focusCells: placedCoords.length > 0 ? placedCoords : undefined,
               targetCell: unmarkedInCol[0],
               candidateCells: unmarkedInCol
             }

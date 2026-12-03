@@ -106,6 +106,12 @@ export interface HypotheticalPlacement {
   r: number;
   c: number;
   tileType: TileType | 'building';
+  /**
+   * 'whatif' (default): purple dashed hypothetical preview with `?` badge.
+   * 'rejected': translucent red-tinted ghost showing why a building cannot go here.
+   * 'target': translucent green-tinted preview of the tile Apply will place.
+   */
+  style?: 'whatif' | 'rejected' | 'target';
 }
 
 export interface HintStep {
@@ -114,8 +120,16 @@ export interface HintStep {
   focusCells?: Coord[];
   candidateCells?: Coord[];
   discardedCells?: Coord[];
+  /** Existing tiles on the board causing a rule clash (shown with a red ring, no X). */
+  conflictCells?: Coord[];
+  /** Center of a 3x3 Town Hall buffer perimeter to shade softly in red. */
+  perimeterCenter?: Coord;
   targetCell?: Coord;
-  highlightLine?: { axis: 'row' | 'col'; index: number };
+  highlightLine?: {
+    axis: 'row' | 'col';
+    index: number;
+    tone?: 'info' | 'conflict';
+  };
   hypotheticalPlacements?: HypotheticalPlacement[];
 }
 

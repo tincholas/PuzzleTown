@@ -1376,9 +1376,9 @@ export const App: React.FC = () => {
       <div className="context-banner-slot">
         {activeHint ? (
           <div className="banner-pill banner-hint">
-            <Lightbulb size={20} className="banner-icon" />
-            <div className="banner-content">
-              <div className="banner-hint-header">
+            <div className="banner-hint-top">
+              <div className="banner-hint-title-group">
+                <Lightbulb size={16} className="banner-icon" />
                 <strong>{currentHintStep?.title || activeHint.ruleName}</strong>
                 {totalHintSteps > 1 && (
                   <span className="hint-step-badge">
@@ -1386,52 +1386,52 @@ export const App: React.FC = () => {
                   </span>
                 )}
               </div>
-              <div className="banner-hint-text">
-                {currentHintStep?.message || activeHint.explanation}
+              <div className="banner-hint-actions">
+                {hintStepIndex > 0 && (
+                  <button
+                    type="button"
+                    className="banner-nav-btn banner-back-btn"
+                    onClick={() => setHintStepIndex((i) => Math.max(0, i - 1))}
+                    title="Previous hint step"
+                  >
+                    Back
+                  </button>
+                )}
+                {!isLastHintStep && (
+                  <button
+                    type="button"
+                    className="banner-nav-btn banner-next-btn"
+                    onClick={() =>
+                      setHintStepIndex((i) => Math.min(totalHintSteps - 1, i + 1))
+                    }
+                    title="Next hint step"
+                  >
+                    Next
+                  </button>
+                )}
+                {isLastHintStep && (
+                  <button
+                    type="button"
+                    className="banner-action-btn banner-apply-btn"
+                    onClick={applyHintMove}
+                    title="Apply hint move"
+                  >
+                    Apply
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="banner-close-btn"
+                  onClick={clearActiveHint}
+                  title="Dismiss hint"
+                  aria-label="Dismiss hint"
+                >
+                  ✕
+                </button>
               </div>
             </div>
-            <div className="banner-hint-actions">
-              {hintStepIndex > 0 && (
-                <button
-                  type="button"
-                  className="banner-nav-btn banner-back-btn"
-                  onClick={() => setHintStepIndex((i) => Math.max(0, i - 1))}
-                  title="Previous hint step"
-                >
-                  Back
-                </button>
-              )}
-              {!isLastHintStep && (
-                <button
-                  type="button"
-                  className="banner-nav-btn banner-next-btn"
-                  onClick={() =>
-                    setHintStepIndex((i) => Math.min(totalHintSteps - 1, i + 1))
-                  }
-                  title="Next hint step"
-                >
-                  Next
-                </button>
-              )}
-              {isLastHintStep && (
-                <button
-                  type="button"
-                  className="banner-action-btn banner-apply-btn"
-                  onClick={applyHintMove}
-                  title="Apply hint move"
-                >
-                  Apply
-                </button>
-              )}
-              <button
-                type="button"
-                className="banner-close-btn"
-                onClick={clearActiveHint}
-                title="Dismiss hint"
-                aria-label="Dismiss hint"
-              >
-                ✕
-              </button>
+            <div className="banner-hint-text">
+              {currentHintStep?.message || activeHint.explanation}
             </div>
           </div>
         ) : topErrorMessage ? (
